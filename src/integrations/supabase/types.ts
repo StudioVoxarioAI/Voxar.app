@@ -2977,6 +2977,69 @@ export type Database = {
         }
         Relationships: []
       }
+      live_youtube: {
+        Row: {
+          channel_avatar: string | null
+          channel_id: string | null
+          channel_title: string | null
+          chat_enabled: boolean
+          checked_at: string
+          description: string | null
+          handle: string
+          last_live_at: string | null
+          like_count: number | null
+          scheduled_start_at: string | null
+          started_at: string | null
+          status: string
+          thumbnail_url: string | null
+          title: string | null
+          updated_at: string
+          user_id: string
+          video_id: string | null
+          viewer_count: number
+        }
+        Insert: {
+          channel_avatar?: string | null
+          channel_id?: string | null
+          channel_title?: string | null
+          chat_enabled?: boolean
+          checked_at?: string
+          description?: string | null
+          handle: string
+          last_live_at?: string | null
+          like_count?: number | null
+          scheduled_start_at?: string | null
+          started_at?: string | null
+          status?: string
+          thumbnail_url?: string | null
+          title?: string | null
+          updated_at?: string
+          user_id: string
+          video_id?: string | null
+          viewer_count?: number
+        }
+        Update: {
+          channel_avatar?: string | null
+          channel_id?: string | null
+          channel_title?: string | null
+          chat_enabled?: boolean
+          checked_at?: string
+          description?: string | null
+          handle?: string
+          last_live_at?: string | null
+          like_count?: number | null
+          scheduled_start_at?: string | null
+          started_at?: string | null
+          status?: string
+          thumbnail_url?: string | null
+          title?: string | null
+          updated_at?: string
+          user_id?: string
+          video_id?: string | null
+          viewer_count?: number
+        }
+        Relationships: []
+      }
       messages: {
         Row: {
           content: string
