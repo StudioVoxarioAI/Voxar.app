@@ -64,7 +64,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.VOXARIO_ENGINE_TOKEN }}
         run: |
-          gh release download "$ENGINE_TAG" --repo "$ENGINE_REPO" --pattern 'voxario-studio-*-linux-x86_64.tar.gz' -D "$RUNNER_TEMP/engine"
+          gh release download "$ENGINE_TAG" --repo "$ENGINE_REPO" --pattern "voxario-studio-${ENGINE_TAG#v}-linux-x86_64.tar.gz" -D "$RUNNER_TEMP/engine"
           tar -xzf "$RUNNER_TEMP"/engine/*.tar.gz -C "$RUNNER_TEMP/engine"
       - name: Závislosti
         run: |
@@ -107,7 +107,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.VOXARIO_ENGINE_TOKEN }}
         run: |
-          gh release download "$ENGINE_TAG" --repo "$ENGINE_REPO" --pattern 'VoxarioStudio-*-win64-portable.zip' -D "$RUNNER_TEMP/engine"
+          gh release download "$ENGINE_TAG" --repo "$ENGINE_REPO" --pattern "VoxarioStudio-${ENGINE_TAG#v}-win64-portable.zip" -D "$RUNNER_TEMP/engine"
           unzip -q "$RUNNER_TEMP"/engine/*.zip -d "$RUNNER_TEMP/engine"
       - name: Složit hru (Windows) a manifest
         run: |
