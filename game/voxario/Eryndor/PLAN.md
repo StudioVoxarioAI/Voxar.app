@@ -236,3 +236,7 @@ voda. Vše přes Voxario Studio Engine.
   HUD podle předlohy (`tools/eryndor_hud_art.py`): kulatá minimapa v kompasu (engine `ui.draw_image_round`),
   lokace a cíl, portréty vpravo, zdobený panel úkolů (J), akční lišta s HP/MP a erbem; nastavení → Rozhraní.
   Samotest `valoria` v0–v8, `ui` u0. Záběry `docs/screenshots/valorie-harbor`.
+- Kontrola hry (engine v1.34.0, Eryndor 0.26.0): učící se kontrola enginu (`VoxarioEditor --check-game`, v editoru
+  Hra → Kontrola hry) – syntaxe Lua, funkce enginu a modulů, chybějící soubory, nepoužité skripty a assety. Eryndor:
+  0 chyb; tipy: verze projektu (opraveno na 1.34.0) a 27 souborů (13 MB) používaných jen generátory v `tools/`
+  (zůstávají). Krok „Kontrola hry“ v CI zastaví sestavení při chybě a vypíše zadání pro Clauda; pokyny v `CLAUDE.md`.
