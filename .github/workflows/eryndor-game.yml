@@ -17,7 +17,7 @@ on:
       engine_tag:
         description: 'Tag release enginu'
         required: false
-        default: 'v1.31.0'
+        default: 'v1.34.0'
       version:
         description: 'Verze hry (prázdné = 0.1.0-dev.<číslo běhu>)'
         required: false
@@ -43,7 +43,7 @@ concurrency:
 env:
   ENGINE_REPO: StudioVoxarioAI/Voxario-Studio-Engine
   PROJECT: game/voxario/Eryndor
-  ENGINE_TAG: ${{ inputs.engine_tag || 'v1.31.0' }}
+  ENGINE_TAG: ${{ inputs.engine_tag || 'v1.34.0' }}
 
 jobs:
   selftest:
@@ -70,6 +70,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y mesa-vulkan-drivers libvulkan1 xvfb libxrandr2 libxinerama1 libxcursor1 libxi6 libxkbcommon0
+      - name: Kontrola hry (engine ≥ 1.34, učící se kontrola skriptů a souborů)
+        run: |
+          editor="$(find "$RUNNER_TEMP/engine" -maxdepth 6 -type f -name VoxarioEditor | head -n 1)"
+          if [ -z "$editor" ]; then echo "VoxarioEditor v balíčku enginu není – kontrola přeskočena"; exit 0; fi
+          set +e
+          "$editor" --check-game "$PROJECT" --prompt "$GITHUB_WORKSPACE/claude-prompt.md"
+          code=$?
+          set -e
+          if [ "$code" != "0" ]; then
+            echo "::error::Kontrola hry našla chyby – zadání pro Clauda:"
+            cat "$GITHUB_WORKSPACE/claude-prompt.md"
+            exit 1
+          fi
       - name: Složit hru (Linux)
         run: $PROJECT/tools/package-game.sh "$RUNNER_TEMP/engine" "$RUNNER_TEMP/game" "${{ steps.ver.outputs.version }}"
       - name: Samotest (hra)
