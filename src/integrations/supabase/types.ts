@@ -2589,6 +2589,59 @@ export type Database = {
         }
         Relationships: []
       }
+      engine_knowledge: {
+        Row: {
+          created_at: string
+          data: NonNullable<Json>
+          hash: string
+          id: number
+          users: number
+          version: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          data: NonNullable<Json>
+          hash: string
+          id?: number
+          users?: number
+          version: string
+        }
+        Update: {
+          created_at?: string
+          data?: NonNullable<Json>
+          hash?: string
+          id?: number
+          users?: number
+          version?: string
+        }
+        Relationships: []
+      }
+      engine_learning_events: {
+        Row: {
+          created_at: string
+          data: NonNullable<Json>
+          id: string
+          kind: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          data: NonNullable<Json>
+          id: string
+          kind?: string
+          user_id?: string
+        }
+        Update: {
+          created_at?: string
+          data?: NonNullable<Json>
+          id?: string
+          kind?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       form_fields: {
         Row: {
           created_at: string
