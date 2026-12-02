@@ -26,7 +26,8 @@ M.Defs = {
         desc = "Kočkovití válečníci a lovci z horských průsmyků. Pružný krok, bleskové výpady a ostré smysly.",
         variants = { { "kocka", "Sněžný levhart" }, { "kocka_zrzava", "Zrzavý mourek" } } },
 }
--- výbava rasy (Meshy z obrázku výbavy, Models/gear): zbraně do rukou, zbroj se oblékne na kostru (entity.equip)
+-- dřívější výbava rasy (Meshy z obrázku výbavy, Models/gear) – hra ji už nenasazuje: postava začíná bez výbavy a
+-- zbraně / zbroj nosí podle vybavení (eryndor.equipment, fotorealistické modely enginu). `scale` = velikost zbraní v rukou.
 M.Gear = {
     clovek = { right = "gear/mec_dlouhy", left = "shield", armor = "kyrys", label = "Dlouhý meč, štít, ocelový kyrys" },
     trpaslik = { right = "gear/kladivo", armor = "krouzkova", label = "Válečné kladivo, kroužková košile" },
@@ -140,13 +141,14 @@ function M.Spawn(a, x, y, z, opts)
     local right, left = opts.right, opts.left
     if gear then right, left = gear.right, gear.left end
     local items = require("eryndor.humans").Dress(id, { right = right, left = left, gearScale = gear and gear.scale })   -- zbraně na handslot
+    local weapons = { table.unpack(items) }
     if gear and gear.armor then   -- zbroj na míru rase, hýbe se s kostrou nositele
         local ar = _G.world.spawn("Models/gear/" .. gear.armor .. "_" .. a.race .. ".glb", x, y, z, { name = gear.armor })
         entity.equip(ar, id)
         items[#items + 1] = ar
     end
     M.Apply(id, a)
-    return id, items
+    return id, items, weapons
 end
 
 -- kompaktní vzhled pro síť (barvy jako hex)
