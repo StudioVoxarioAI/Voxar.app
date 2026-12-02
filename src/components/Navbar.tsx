@@ -32,6 +32,7 @@ import {
   LogIn,
   Download,
   ShoppingBag,
+  Boxes,
   Eraser,
   Sparkles,
   Globe,
@@ -114,6 +115,7 @@ export function Navbar() {
 
   const primaryNav: NavItem[] = [
     { to: "/obchod", label: "Obchod", icon: ShoppingBag },
+    { to: "/modely", label: "Modely", icon: Boxes },
     { to: "/forum", label: t("nav.forum"), icon: MessageCircle },
     { to: "/leaderboard", label: t("nav.leaderboard"), icon: Trophy },
     { to: "/servery", label: "Servery", icon: Server },
@@ -220,6 +222,7 @@ export function Navbar() {
             </DropdownMenu>
           ))}
           <Link to="/obchod" className="holo-navlink" data-active={isActive("/obchod")}>Obchod</Link>
+          <Link to="/modely" className="holo-navlink" data-active={isActive("/modely")}>Modely</Link>
         </nav>
 
         <div className="ml-auto flex items-center gap-0.5">

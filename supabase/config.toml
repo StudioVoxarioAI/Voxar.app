@@ -38,3 +38,15 @@ project_id = "rioexuvgvmdwvidfakxy"
 
 [functions.connect-live]
   verify_jwt = false
+
+# Tržiště 3D modelů (/modely) – funkce ověřují přihlášeného uživatele samy (auth.getUser)
+[functions.market-seller]
+  verify_jwt = false
+[functions.market-submit]
+  verify_jwt = false
+[functions.market-checkout]
+  verify_jwt = false
+[functions.market-download]
+  verify_jwt = false
+[functions.market-admin]
+  verify_jwt = false

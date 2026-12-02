@@ -23,6 +23,7 @@ const columns = [
       { to: "/leaderboard", label: "Žebříček" },
       { to: "/servery", label: "Servery" },
       { to: "/obchod", label: "Obchod" },
+      { to: "/modely", label: "Modely" },
     ],
   },
   {
