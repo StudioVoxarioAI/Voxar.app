@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
@@ -32,7 +32,12 @@ export function ListingUploadForm({ canSell, onSubmitted }: { canSell: boolean; 
   const [previews, setPreviews] = useState<File[]>([]);
   const [stage, setStage] = useState<string | null>(null);
 
-  const previewUrls = useMemo(() => previews.map((f) => URL.createObjectURL(f)), [previews]);
+  // náhledy jen jako blob: URL vlastních souborů (žádný text z formuláře se nevkládá do src)
+  const previewUrls = useMemo(
+    () => previews.filter((f) => f.type.startsWith("image/")).map((f) => URL.createObjectURL(f)).filter((u) => u.startsWith("blob:")),
+    [previews],
+  );
+  useEffect(() => () => previewUrls.forEach((u) => URL.revokeObjectURL(u)), [previewUrls]);
   const effectivePrice = paid ? price : 0;
 
   const addPreviews = (list: FileList | null) => {
