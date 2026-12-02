@@ -42,6 +42,9 @@ function partsFromContent(content: any): any[] {
       if (c?.type === "text") return { text: String(c.text ?? "") };
       if (c?.type === "image_url") {
         const url = typeof c.image_url === "string" ? c.image_url : c.image_url?.url;
+        // data:<mime>;base64,<data> → inlineData (obrázek poslaný přímo, nezávisle na veřejné URL)
+        const inline = typeof url === "string" ? /^data:([^;,]+);base64,(.+)$/s.exec(url) : null;
+        if (inline) return { inlineData: { mimeType: inline[1], data: inline[2] } };
         // Gemini supports file_data with fileUri for public URLs
         return { fileData: { fileUri: url, mimeType: "image/jpeg" } };
       }
