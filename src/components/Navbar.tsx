@@ -180,6 +180,14 @@ export function Navbar() {
         { to: "/verze", label: "Historie verzí", desc: "Transparentní seznam změn", icon: History },
       ],
     },
+    {
+      label: "Obchod",
+      items: [
+        { to: "/obchod", label: "Obchod", desc: "Hry, aplikace a kosmetika", icon: ShoppingBag },
+        { to: "/modely", label: "Modely", desc: "3D modely a assety od autorů", icon: Boxes },
+        ...(user ? [{ to: "/prodej", label: "Prodávat modely", desc: "Nahraj a prodávej své modely", icon: Store }] : []),
+      ],
+    },
   ];
   const groupActive = (items: MenuEntry[]) => items.some((item) => isActive(item.to));
 
@@ -223,11 +231,6 @@ export function Navbar() {
               </DropdownMenuContent>
             </DropdownMenu>
           ))}
-          <Link to="/obchod" className="holo-navlink" data-active={isActive("/obchod")}>Obchod</Link>
-          <Link to="/modely" className="holo-navlink" data-active={isActive("/modely")}>Modely</Link>
-          {user && (
-            <Link to="/prodej" className="holo-navlink" data-active={isActive("/prodej")}>Prodávat</Link>
-          )}
         </nav>
 
         <div className="ml-auto flex items-center gap-0.5">
