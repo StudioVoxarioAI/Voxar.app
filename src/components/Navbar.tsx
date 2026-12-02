@@ -40,6 +40,7 @@ import {
   Swords,
   Users,
   ChevronDown,
+  Store,
 } from "lucide-react";
 import { BackgroundRemoverDialog } from "@/components/BackgroundRemoverDialog";
 import {
@@ -137,6 +138,7 @@ export function Navbar() {
   const profileMenuItems: NavItem[] = user
     ? [
         { to: "/dashboard", label: t("nav.dashboard"), icon: LayoutDashboard },
+        { to: "/prodej", label: "Prodávat modely", icon: Store },
         { to: "/tickets", label: t("nav.tickets"), icon: LifeBuoy, badge: openTickets },
         ...(isAdmin || isEditor ? [{ to: "/admin", label: t("nav.admin"), icon: Shield, primary: true }] : []),
       ]
@@ -223,6 +225,9 @@ export function Navbar() {
           ))}
           <Link to="/obchod" className="holo-navlink" data-active={isActive("/obchod")}>Obchod</Link>
           <Link to="/modely" className="holo-navlink" data-active={isActive("/modely")}>Modely</Link>
+          {user && (
+            <Link to="/prodej" className="holo-navlink" data-active={isActive("/prodej")}>Prodávat</Link>
+          )}
         </nav>
 
         <div className="ml-auto flex items-center gap-0.5">
