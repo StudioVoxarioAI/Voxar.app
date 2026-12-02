@@ -251,6 +251,20 @@ create policy market_previews_public_read on storage.objects for select to anon,
    nabídne kupujícím sám).
 6. Vše nejdřív vyzkoušej v **testovacím režimu** (sk_test_…), pak přepni na live klíče.
 
+**Zvolené nastavení v průvodci Stripe Connect (2. 12. 2026)** – odpovídá kódu, při změně je nutné upravit funkce:
+
+| Otázka v průvodci | Volba | Proč |
+|---|---|---|
+| Kdo přijímá platby | *Buyers will purchase from you* | destination charges v `market-checkout` |
+| Výplaty | *Sellers will be paid out individually* | 1 nákup = 1 model = 1 autor |
+| Onboarding | *Onboarding hosted by Stripe* | Account Link v `market-seller` (`/prodej` → Stripe → zpět) |
+| Dashboard prodejců | *Express Dashboard* | login link „Stripe přehled výplat“ na `/prodej` |
+| Odvětví | *E-commerce products* | tržiště digitálních 3D modelů |
+| Prodejci nabízejí podobné zboží | *Yes, they're similar* | všichni prodávají 3D modely |
+| Cena jedné položky | *Less than $10,000 USD* | cena modelu 15–50 000 Kč |
+
+Prodejci z EU, Velké Británie a Gibraltaru; vratky a spory řeší platforma (ručně ve Stripe Dashboardu).
+
 ## 3) Webhook
 
 Stávající koncový bod `https://<projekt>.supabase.co/functions/v1/stripe-webhook` zůstává. Přidej do něj události:
