@@ -281,14 +281,13 @@ Když webhook `account.updated` chybí, stav prodejce se stejně obnoví při ot
 - Prodejce si u každého modelu nastaví **cenu** (0 Kč = zdarma, jinak 15–50 000 Kč) a **dobrovolný podíl pro
   platformu** 0–100 % (výchozí 10 %).
 - Platba je Stripe **destination charge**: kupující platí na platformě (Checkout, karta / Apple Pay / Google Pay),
-  `application_fee_amount = round(cena × 100 × podíl / 100)` haléřů zůstane platformě a zbytek Stripe automaticky
-  převede na Express účet prodejce (`transfer_data[destination]`). Výplaty na bankovní účet řídí Stripe podle
-  nastavení prodejce (přehled v „Stripe přehled výplat“ na `/prodej`).
-- **Důležité – kdo platí poplatky Stripe:** u destination charges strhává Stripe zpracovatelský poplatek
-  (a poplatky Connect za aktivní účty / výplaty) **z účtu platformy**, ne prodejci. Prodejce dostane přesně
-  `cena − podíl platformy`. Pokud prodejce nastaví 0 % nebo velmi nízký podíl, platforma na transakci prodělá
-  částku poplatku Stripe. Pokud to nechceš, je možné později přičítat k `application_fee_amount` odhad poplatku
-  Stripe (úprava ve funkci `market-checkout`) – na webu se pak musí upravit i text rozdělení ceny.
+  `application_fee_amount = podíl platformy + odhad poplatku brány (3 % + 8 Kč)` zůstane platformě a zbytek Stripe
+  automaticky převede na Express účet prodejce (`transfer_data[destination]`). Výplaty na bankovní účet řídí Stripe
+  podle nastavení prodejce (přehled v „Stripe přehled výplat“ na `/prodej`).
+- **Kdo platí poplatky Stripe:** u destination charges strhává Stripe poplatek z účtu platformy. Proto se k
+  dobrovolnému podílu přičítá odhad poplatku brány (3 % + 8 Kč, funkce `market-checkout`, na webu `gatewayFee`
+  v `src/lib/market.ts`). Prodejce tak dostane `cena − podíl platformy − poplatek brány` a platforma neprodělá
+  ani při podílu 0 %. Pokud se poplatky Stripe změní, uprav obě místa.
 - Vrácení peněz (refund) se dělá ručně ve Stripe Dashboardu (u destination charge zaškrtni „reverse transfer“
   a případně „refund application fee“); stav nákupu v `market_purchases` pak ručně nastav na `refunded`.
 

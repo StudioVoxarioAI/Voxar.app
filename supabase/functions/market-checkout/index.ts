@@ -52,7 +52,11 @@ Deno.serve(async (req) => {
   const amount = listing.price_czk;
   if (amount < PRICE_MIN_CZK) return json({ error: "Neplatná cena modelu." }, 400);
   const amountHal = amount * 100;
-  const feeHal = Math.round((amountHal * listing.platform_share_pct) / 100);
+  // Destination charge: poplatky Stripe platí platforma -> k dobrovolnému podílu se přičte odhad
+  // poplatku brány (3 % + 8 Kč), který tak nese prodejce. Bez toho by prodej s 0 % platformu stál peníze.
+  const shareHal = Math.round((amountHal * listing.platform_share_pct) / 100);
+  const gatewayHal = Math.round(amountHal * 0.03) + 800;
+  const feeHal = Math.min(amountHal, shareHal + gatewayHal);
 
   const { data: purchase, error } = await admin.from("market_purchases").insert({
     listing_id: listing.id,

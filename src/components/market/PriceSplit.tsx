@@ -6,7 +6,7 @@ export function PriceSplit({ price, share, className }: { price: number; share: 
   if (price <= 0) {
     return <p className={cn("text-sm text-muted-foreground", className)}>Model je zdarma – platformě ani autorovi se nic neplatí.</p>;
   }
-  const { platform, author } = priceSplit(price, share);
+  const { platform, gateway, author } = priceSplit(price, share);
   const authorPct = 100 - share;
   return (
     <div className={cn("space-y-2", className)}>
@@ -17,7 +17,7 @@ export function PriceSplit({ price, share, className }: { price: number; share: 
       <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-sm">
         <span>
           <span className="inline-block h-2 w-2 rounded-full bg-emerald-500 mr-1.5" />
-          Autor dostane <strong>~{fmtCzk(author)}</strong>
+          Autor dostane <strong>{fmtCzk(author)}</strong>
         </span>
         <span>
           <span className="inline-block h-2 w-2 rounded-full bg-primary mr-1.5" />
@@ -25,8 +25,8 @@ export function PriceSplit({ price, share, className }: { price: number; share: 
         </span>
       </div>
       <p className="text-xs text-muted-foreground">
-        Platba jde přes Stripe přímo na účet autora. Podíl platformy si autor nastavil sám. Platební poplatky Stripe
-        se strhávají zvlášť, takže výsledné částky se mohou o pár korun lišit.
+        Platba jde přes Stripe přímo na účet autora. Podíl platformy si autor nastavil sám (i 0 %). Z ceny se navíc
+        strhne poplatek platební brány {fmtCzk(gateway)} (3 % + 8 Kč).
       </p>
     </div>
   );

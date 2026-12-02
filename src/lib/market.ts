@@ -87,11 +87,17 @@ export function formatSize(bytes: number | null | undefined) {
   return `${(bytes / 1024 / 1024).toLocaleString("cs-CZ", { maximumFractionDigits: 1 })} MB`;
 }
 
-/** Rozdělení ceny: kolik dostane platforma (dobrovolný podíl) a kolik autor (před poplatky Stripe). */
+/** Poplatek platební brány, který nese prodejce (stejně jako v market-checkout: 3 % + 8 Kč). */
+export function gatewayFee(price: number) {
+  return Math.round(price * 3 + 800) / 100;
+}
+
+/** Rozdělení ceny: dobrovolný podíl platformy, poplatek brány a čistá částka pro autora. */
 export function priceSplit(price: number, sharePct: number) {
   const platform = Math.round(price * 100 * sharePct / 100) / 100;
-  const author = Math.round((price - platform) * 100) / 100;
-  return { platform, author };
+  const gateway = Math.min(price - platform, gatewayFee(price));
+  const author = Math.max(0, Math.round((price - platform - gateway) * 100) / 100);
+  return { platform, gateway, author };
 }
 
 export const fmtCzk = (v: number) => `${v.toLocaleString("cs-CZ", { maximumFractionDigits: 2 })} Kč`;
