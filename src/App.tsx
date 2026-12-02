@@ -74,6 +74,10 @@ import AdminConsole from "./pages/AdminConsole.tsx";
 import AdminCosmetics from "./pages/AdminCosmetics.tsx";
 import AdminPurchases from "./pages/AdminPurchases.tsx";
 import AdminBadges from "./pages/AdminBadges.tsx";
+import MarketPage from "./pages/Market.tsx";
+import MarketListingPage from "./pages/MarketListing.tsx";
+import SellerCenter from "./pages/SellerCenter.tsx";
+import AdminMarket from "./pages/AdminMarket.tsx";
 import AppShell from "./pages/app/AppShellReference.tsx";
 import { AIHelper } from "@/components/AIHelper";
 import { ShortcutsHelp } from "@/components/ShortcutsHelp";
@@ -134,6 +138,9 @@ const AppRoutes = () => {
         <Route path="/privacy" element={<Privacy />} />
         <Route path="/obchod" element={<ShopPage />} />
         <Route path="/obchodni-podminky" element={<BusinessTerms />} />
+        <Route path="/modely" element={<MarketPage />} />
+        <Route path="/modely/:id" element={<MarketListingPage />} />
+        <Route path="/prodej" element={<ProtectedRoute><SellerCenter /></ProtectedRoute>} />
         <Route path="/licence" element={<LicenseTerms />} />
         <Route path="/licencni-podminky" element={<Navigate to="/licence" replace />} />
         <Route path="/zakazky" element={<ProtectedRoute><Orders /></ProtectedRoute>} />
@@ -162,6 +169,7 @@ const AppRoutes = () => {
         <Route path="/admin/download-codes" element={<ProtectedRoute requireEditor><AdminDownloadCodes /></ProtectedRoute>} />
         <Route path="/admin/game-access" element={<ProtectedRoute requireEditor><AdminGameAccess /></ProtectedRoute>} />
         <Route path="/admin/badges" element={<ProtectedRoute requireEditor><AdminBadges /></ProtectedRoute>} />
+        <Route path="/admin/modely" element={<ProtectedRoute requireEditor><AdminMarket /></ProtectedRoute>} />
         <Route path="/admin/nakupy" element={<ProtectedRoute requireEditor><AdminPurchases /></ProtectedRoute>} />
         <Route path="/admin/cosmetics" element={<ProtectedRoute requireEditor><AdminCosmetics /></ProtectedRoute>} />
         <Route path="/admin/console" element={<ProtectedRoute requireEditor><AdminConsole /></ProtectedRoute>} />
