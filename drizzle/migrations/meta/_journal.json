@@ -78,6 +78,13 @@
       "when": 1796245599663,
       "tag": "0010_model_market",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796246709094,
+      "tag": "0011_equipped_cosmetics_visibility",
+      "breakpoints": true
     }
   ]
 }
