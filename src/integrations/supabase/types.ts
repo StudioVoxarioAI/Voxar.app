@@ -3168,6 +3168,197 @@ export type Database = {
         }
         Relationships: []
       }
+      market_listings: {
+        Row: {
+          approved_at: string | null
+          auto_flags: string[]
+          category: string
+          created_at: string
+          description: string
+          downloads: number
+          engine_version: string | null
+          file_name: string | null
+          file_path: string
+          file_size: number | null
+          id: string
+          moderation_note: string | null
+          platform_share_pct: number
+          preview_paths: string[]
+          price_czk: number
+          sales: number
+          seller_id: string
+          status: string
+          tags: string[]
+          title: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          approved_at?: string | null
+          auto_flags?: string[]
+          category: string
+          created_at?: string
+          description?: string
+          downloads?: number
+          engine_version?: string | null
+          file_name?: string | null
+          file_path: string
+          file_size?: number | null
+          id?: string
+          moderation_note?: string | null
+          platform_share_pct?: number
+          preview_paths?: string[]
+          price_czk?: number
+          sales?: number
+          seller_id: string
+          status?: string
+          tags?: string[]
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          approved_at?: string | null
+          auto_flags?: string[]
+          category?: string
+          created_at?: string
+          description?: string
+          downloads?: number
+          engine_version?: string | null
+          file_name?: string | null
+          file_path?: string
+          file_size?: number | null
+          id?: string
+          moderation_note?: string | null
+          platform_share_pct?: number
+          preview_paths?: string[]
+          price_czk?: number
+          sales?: number
+          seller_id?: string
+          status?: string
+          tags?: string[]
+          title?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      market_purchases: {
+        Row: {
+          amount_czk: number
+          buyer_id: string
+          created_at: string
+          id: string
+          listing_id: string
+          paid_at: string | null
+          platform_fee_czk: number
+          status: string
+          stripe_session_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          amount_czk?: number
+          buyer_id: string
+          created_at?: string
+          id?: string
+          listing_id: string
+          paid_at?: string | null
+          platform_fee_czk?: number
+          status?: string
+          stripe_session_id?: string | null
+        }
+        Update: {
+          amount_czk?: number
+          buyer_id?: string
+          created_at?: string
+          id?: string
+          listing_id?: string
+          paid_at?: string | null
+          platform_fee_czk?: number
+          status?: string
+          stripe_session_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "market_purchases_listing_id_fkey"
+            columns: ["listing_id"]
+            isOneToOne: false
+            referencedRelation: "market_listings"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      market_reports: {
+        Row: {
+          created_at: string
+          handled: boolean
+          id: string
+          listing_id: string
+          reason: string
+          reporter_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          handled?: boolean
+          id?: string
+          listing_id: string
+          reason: string
+          reporter_id: string
+        }
+        Update: {
+          created_at?: string
+          handled?: boolean
+          id?: string
+          listing_id?: string
+          reason?: string
+          reporter_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "market_reports_listing_id_fkey"
+            columns: ["listing_id"]
+            isOneToOne: false
+            referencedRelation: "market_listings"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      market_sellers: {
+        Row: {
+          age_verified: boolean
+          charges_enabled: boolean
+          created_at: string
+          declared_dob: string | null
+          details_submitted: boolean
+          payouts_enabled: boolean
+          stripe_account_id: string | null
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          age_verified?: boolean
+          charges_enabled?: boolean
+          created_at?: string
+          declared_dob?: string | null
+          details_submitted?: boolean
+          payouts_enabled?: boolean
+          stripe_account_id?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          age_verified?: boolean
+          charges_enabled?: boolean
+          created_at?: string
+          declared_dob?: string | null
+          details_submitted?: boolean
+          payouts_enabled?: boolean
+          stripe_account_id?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       messages: {
         Row: {
           content: string
@@ -5592,6 +5783,14 @@ export type Database = {
         Returns: number
       }
       mark_message_read: { Args: { _message_id: string }; Returns: undefined }
+      market_increment_downloads: {
+        Args: { _listing_id: string }
+        Returns: undefined
+      }
+      market_increment_sales: {
+        Args: { _listing_id: string }
+        Returns: undefined
+      }
       my_platform_role: { Args: Record<PropertyKey, never>; Returns: Json }
       redeem_download_code: { Args: { _code: string }; Returns: boolean }
       security_evaluate_user: { Args: { _user_id: string }; Returns: number }

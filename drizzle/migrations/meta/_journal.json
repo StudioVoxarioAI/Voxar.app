@@ -71,6 +71,13 @@
       "when": 1796143868248,
       "tag": "0009_harden_ashes_train_static_updates",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796245599663,
+      "tag": "0010_model_market",
+      "breakpoints": true
     }
   ]
 }
