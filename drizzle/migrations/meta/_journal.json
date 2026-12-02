@@ -29,6 +29,62 @@
       "when": 1793040647449,
       "tag": "0003_forum_bounty_members_only",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795016777689,
+      "tag": "0004_shop_files_license_read",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795016812819,
+      "tag": "0005_game_access_platform_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795016840465,
+      "tag": "0006_game_updates_private",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795085709201,
+      "tag": "0007_connect_live",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796143837778,
+      "tag": "0008_create_engine_learning_and_knowledge",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796143868248,
+      "tag": "0009_harden_ashes_train_static_updates",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796245599663,
+      "tag": "0010_model_market",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796246709094,
+      "tag": "0011_equipped_cosmetics_visibility",
+      "breakpoints": true
     }
   ]
 }
