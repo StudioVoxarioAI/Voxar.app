@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  categoryOf, FLAG_LABEL, formatPrice, formatSize, invokeMarket, loadSellers, marketDb, previewUrl, sellerName, STATUS_LABEL,
+  categoryOf, FLAG_LABEL, formatPrice, formatSize, invokeMarket, loadSellers, marketDb, sellerName, usePreviewUrls, STATUS_LABEL,
   type ListingStatus, type MarketListing, type SellerProfile,
 } from "@/lib/market";
 import { AlertTriangle, Box, Check, Download, Flag, Loader2, ShieldCheck, Trash2, X } from "lucide-react";
@@ -46,6 +46,7 @@ export default function AdminMarket() {
     void load();
   }, [load]);
 
+  const previewUrls = usePreviewUrls(listings.flatMap((l) => l.preview_paths));
   const byId = useMemo(() => Object.fromEntries(listings.map((l) => [l.id, l])), [listings]);
   const openReports = reports.filter((r) => !r.handled);
   const reportCount = useMemo(() => {
@@ -168,8 +169,8 @@ export default function AdminMarket() {
                     <div className="flex gap-2 overflow-x-auto lg:w-[340px] shrink-0">
                       {l.preview_paths.length ? (
                         l.preview_paths.map((p) => (
-                          <a key={p} href={previewUrl(p)} target="_blank" rel="noreferrer" className="h-24 w-32 shrink-0 rounded-md overflow-hidden border border-border">
-                            <img src={previewUrl(p)} alt="" className="h-full w-full object-cover" />
+                          <a key={p} href={previewUrls[p]} target="_blank" rel="noreferrer" className="h-24 w-32 shrink-0 rounded-md overflow-hidden border border-border">
+                            {previewUrls[p] && <img src={previewUrls[p]} alt="" className="h-full w-full object-cover" />}
                           </a>
                         ))
                       ) : (

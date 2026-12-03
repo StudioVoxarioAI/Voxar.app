@@ -11,7 +11,7 @@ import { PriceSplit } from "@/components/market/PriceSplit";
 import { ReportDialog } from "@/components/market/ReportDialog";
 import { useAuth } from "@/contexts/AuthContext";
 import {
-  categoryOf, formatPrice, formatSize, invokeMarket, loadSellers, marketDb, previewUrl, sellerName, STATUS_LABEL,
+  categoryOf, formatPrice, formatSize, invokeMarket, loadSellers, marketDb, sellerName, usePreviewUrls, STATUS_LABEL,
   type MarketListing as Listing, type SellerProfile,
 } from "@/lib/market";
 import { ArrowLeft, Box, Download, Flag, Loader2, ShoppingCart, FileBox, Tag } from "lucide-react";
@@ -28,6 +28,7 @@ const MarketListingPage = () => {
   const [active, setActive] = useState(0);
   const [busy, setBusy] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const previewUrls = usePreviewUrls(listing?.preview_paths ?? []);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -136,7 +137,7 @@ const MarketListingPage = () => {
 
   return (
     <div className="min-h-screen relative">
-      <SEO title={`${listing.title} — Modely StudioVoxario`} description={listing.description.slice(0, 160) || `${cat.label} od ${sellerName(seller)}`} image={previews[0] ? previewUrl(previews[0]) : undefined} />
+      <SEO title={`${listing.title} — Modely StudioVoxario`} description={listing.description.slice(0, 160) || `${cat.label} od ${sellerName(seller)}`} image={previews[0] ? previewUrls[previews[0]] : undefined} />
       <div className="fixed inset-0 -z-10 gradient-hero" />
       <Navbar />
       <main className="container py-8 md:py-10 animate-fade-in">
@@ -154,8 +155,8 @@ const MarketListingPage = () => {
         <div className="grid lg:grid-cols-[1.4fr_1fr] gap-6">
           <div className="space-y-3">
             <Card className="glass border-border overflow-hidden aspect-[4/3] bg-muted/40 grid place-items-center">
-              {previews[active] ? (
-                <img src={previewUrl(previews[active])} alt={listing.title} className="h-full w-full object-contain" />
+              {previews[active] && previewUrls[previews[active]] ? (
+                <img src={previewUrls[previews[active]]} alt={listing.title} className="h-full w-full object-contain" />
               ) : (
                 <Box className="h-16 w-16 text-muted-foreground" />
               )}
@@ -169,7 +170,7 @@ const MarketListingPage = () => {
                     className={`h-16 w-20 shrink-0 overflow-hidden rounded-md border-2 ${i === active ? "border-primary" : "border-transparent opacity-70 hover:opacity-100"}`}
                     aria-label={`Náhled ${i + 1}`}
                   >
-                    <img src={previewUrl(p)} alt="" className="h-full w-full object-cover" />
+                    {previewUrls[p] && <img src={previewUrls[p]} alt="" className="h-full w-full object-cover" />}
                   </button>
                 ))}
               </div>

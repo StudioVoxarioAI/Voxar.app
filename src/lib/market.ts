@@ -1,5 +1,6 @@
 // Tržiště 3D modelů (/modely) – typy, popisky a pomůcky pro volání edge funkcí.
 // Tabulky market_* zatím nejsou ve vygenerovaných typech Supabase, proto volné typování přes marketDb().
+import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Box, Clapperboard, Gamepad2, Printer, type LucideIcon } from "lucide-react";
 
@@ -76,7 +77,74 @@ export const MAX_PREVIEW_MB = 5;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const marketDb = () => supabase as any;
 
+/** Veřejná adresa náhledu – funguje, jen když je bucket market-previews veřejný. */
 export const previewUrl = (path: string) => supabase.storage.from("market-previews").getPublicUrl(path).data.publicUrl;
+
+// Náhledy se načítají přes podepsané adresy (fungují i když bucket market-previews není veřejný).
+// Požadavky z jedné vykreslené stránky se slučují do jednoho volání createSignedUrls a výsledky se pamatují.
+const SIGN_TTL = 60 * 60 * 6;
+const signed = new Map<string, { url: string; until: number }>();
+let queue: { path: string; done: (url: string) => void }[] = [];
+let flushScheduled = false;
+
+async function flushSignQueue() {
+  flushScheduled = false;
+  const batch = queue;
+  queue = [];
+  const paths = [...new Set(batch.map((b) => b.path))];
+  const urls = new Map<string, string>();
+  try {
+    const { data } = await supabase.storage.from("market-previews").createSignedUrls(paths, SIGN_TTL);
+    (data ?? []).forEach((d) => {
+      if (d.path && d.signedUrl && !d.error) urls.set(d.path, d.signedUrl);
+    });
+  } catch {
+    // síť / úložiště nedostupné – použije se veřejná adresa
+  }
+  const until = Date.now() + (SIGN_TTL - 300) * 1000;
+  for (const b of batch) {
+    const url = urls.get(b.path) ?? previewUrl(b.path);
+    if (urls.has(b.path)) signed.set(b.path, { url, until });
+    b.done(url);
+  }
+}
+
+function signPreview(path: string): Promise<string> {
+  const hit = signed.get(path);
+  if (hit && hit.until > Date.now()) return Promise.resolve(hit.url);
+  return new Promise((done) => {
+    queue.push({ path, done });
+    if (!flushScheduled) {
+      flushScheduled = true;
+      setTimeout(flushSignQueue, 0);
+    }
+  });
+}
+
+/** Adresy náhledů pro zadané cesty (dokud se nenačtou, chybí v mapě). */
+export function usePreviewUrls(paths: readonly (string | undefined | null)[]): Record<string, string> {
+  const key = paths.filter(Boolean).join("|");
+  const [urls, setUrls] = useState<Record<string, string>>(() => {
+    const now = Date.now();
+    const init: Record<string, string> = {};
+    for (const p of paths) {
+      const hit = p ? signed.get(p) : undefined;
+      if (p && hit && hit.until > now) init[p] = hit.url;
+    }
+    return init;
+  });
+  useEffect(() => {
+    let alive = true;
+    const list = key ? key.split("|") : [];
+    Promise.all(list.map(async (p) => [p, await signPreview(p)] as const)).then((pairs) => {
+      if (alive) setUrls(Object.fromEntries(pairs));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [key]);
+  return urls;
+}
 
 export const formatPrice = (czk: number) => (czk === 0 ? "Zdarma" : `${czk.toLocaleString("cs-CZ")} Kč`);
 

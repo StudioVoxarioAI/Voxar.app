@@ -2,18 +2,19 @@ import { Link } from "react-router-dom";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Box, Download, ShoppingCart } from "lucide-react";
-import { categoryOf, formatPrice, previewUrl, sellerName, type MarketListing, type SellerProfile } from "@/lib/market";
+import { categoryOf, formatPrice, sellerName, usePreviewUrls, type MarketListing, type SellerProfile } from "@/lib/market";
 
 export function ListingCard({ listing, seller }: { listing: MarketListing; seller?: SellerProfile }) {
   const cat = categoryOf(listing.category);
   const cover = listing.preview_paths[0];
+  const urls = usePreviewUrls([cover]);
   return (
     <Link to={`/modely/${listing.id}`} className="group">
       <Card className="glass border-border overflow-hidden h-full flex flex-col hover:border-primary/60 transition-all hover:translate-y-[-3px]">
         <div className="aspect-[4/3] bg-muted/40 relative overflow-hidden">
-          {cover ? (
+          {cover && urls[cover] ? (
             <img
-              src={previewUrl(cover)}
+              src={urls[cover]}
               alt={listing.title}
               loading="lazy"
               className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"

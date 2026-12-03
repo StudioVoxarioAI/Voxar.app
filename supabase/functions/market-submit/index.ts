@@ -4,11 +4,10 @@
 //        preview_paths, engine_version }  → { id, status: "pending" }
 //
 // Soubor modelu musí být už nahraný v soukromém bucketu market-files pod <uid>/…, náhledy ve veřejném
-// bucketu market-previews pod <uid>/…. Funkce zkontroluje text filtrem nevhodných slov (nález = odmítnutí),
-// náhledy AI (Gemini – nález = příznak pro moderátora) a nabídku uloží jako 'pending'. Veřejná je až po
-// schválení adminem/editorem (market-admin). Placené nabídky smí jen ověřený prodejce 18+ (market-seller).
+// bucketu market-previews pod <uid>/…. Funkce zkontroluje text filtrem nevhodných slov (nález = odmítnutí)
+// a nabídku uloží jako 'pending'. Náhledy kontroluje člověk: veřejná je až po schválení adminem/editorem
+// (market-admin). Žádná placená AI služba se nevolá. Placené nabídky smí jen ověřený prodejce 18+ (market-seller).
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import { geminiChatCompletion } from "../_shared/gemini.ts";
 import {
   adminClient, CATEGORIES, corsHeaders, getUser, json, PRICE_MAX_CZK, PRICE_MIN_CZK, profanityCheck, readBody,
 } from "../_shared/market.ts";
@@ -33,50 +32,6 @@ async function objectSize(admin: SupabaseClient, bucket: string, path: string): 
 
 const validPath = (p: unknown, uid: string): p is string =>
   typeof p === "string" && p.startsWith(`${uid}/`) && p.length <= 400 && !p.includes("..") && !p.includes("//") && !p.endsWith("/");
-
-function toBase64(bytes: Uint8Array) {
-  let bin = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  return btoa(bin);
-}
-
-/** AI kontrola náhledu. Vrací příznaky (ai:nsfw, ai:gore, ai:hate, ai:scam) a důvod. */
-async function checkPreview(admin: SupabaseClient, path: string): Promise<{ flags: string[]; reason: string; error?: string }> {
-  const { data: blob, error } = await admin.storage.from("market-previews").download(path);
-  if (error || !blob) return { flags: [], reason: "", error: "náhled nejde načíst" };
-  const mime = blob.type && blob.type.startsWith("image/") ? blob.type : "image/png";
-  const dataUrl = `data:${mime};base64,${toBase64(new Uint8Array(await blob.arrayBuffer()))}`;
-
-  const sys =
-    "Jsi moderátor náhledů 3D modelů na tržišti (herní assety, modely pro 3D tisk, animace). Odpověz POUZE JSON: " +
-    '{"nsfw":bool,"gore":bool,"hate":bool,"scam":bool,"confidence":number,"reason":string}. ' +
-    "confidence = 0.0–1.0. DEFAULT je všude false; když si nejsi jistý, vrať false.\n" +
-    "nsfw=true: explicitní pornografie, odhalené genitálie nebo sexuální akt (i u 3D postav). Bikini, zbroj, svaly = false.\n" +
-    "gore=true: realistické krvavé zranění, mrzačení. Fantasy monstra, zbraně, kostlivci = false.\n" +
-    "hate=true: nacistické symboly, symboly nenávistných skupin, rasistické karikatury.\n" +
-    "scam=true: obrázek je reklama/phishing (QR kód na odměnu, falešný login, kryptoměnový giveaway).\n" +
-    "reason krátce česky.";
-  const r = await geminiChatCompletion({
-    model: "gemini-3.5-flash",
-    messages: [
-      { role: "system", content: sys },
-      { role: "user", content: [{ type: "text", text: "Vyhodnoť náhled 3D modelu." }, { type: "image_url", image_url: { url: dataUrl } }] },
-    ],
-    response_format: { type: "json_object" },
-  });
-  if (!r.ok) return { flags: [], reason: "", error: `AI ${r.status}` };
-  try {
-    const data = await r.json();
-    const p = JSON.parse(data.choices?.[0]?.message?.content ?? "{}");
-    const conf = typeof p.confidence === "number" ? p.confidence : 0;
-    if (conf < 0.7) return { flags: [], reason: "" };
-    const flags = (["nsfw", "gore", "hate", "scam"] as const).filter((k) => p[k] === true).map((k) => `ai:${k}`);
-    return { flags, reason: flags.length ? String(p.reason ?? "").slice(0, 300) : "" };
-  } catch {
-    return { flags: [], reason: "", error: "AI odpověď nejde přečíst" };
-  }
-}
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -148,30 +103,10 @@ Deno.serve(async (req) => {
   }
   const fileSize = realSize > 0 ? realSize : Number.isFinite(Number(body.file_size)) ? Math.max(0, Math.round(Number(body.file_size))) : null;
 
-  // ── AI kontrola náhledů ──
+  // ── kontrola náhledů dělá moderátor (bez AI) ──
   const autoFlags = new Set<string>();
   const notes: string[] = [];
-  if (!previewPaths.length) {
-    autoFlags.add("no-preview");
-  } else if (!Deno.env.get("GOOGLE_GEMINI_API_KEY")) {
-    autoFlags.add("ai:unchecked");
-    notes.push("AI kontrola náhledů neproběhla (GOOGLE_GEMINI_API_KEY není nastavený) – zkontroluj náhledy ručně.");
-  } else {
-    for (const p of previewPaths) {
-      try {
-        const r = await checkPreview(admin, p);
-        r.flags.forEach((f) => autoFlags.add(f));
-        if (r.reason) notes.push(`AI: ${r.reason}`);
-        if (r.error) {
-          autoFlags.add("ai:error");
-          notes.push(`AI kontrola náhledu selhala (${r.error}).`);
-        }
-      } catch (e) {
-        autoFlags.add("ai:error");
-        console.error("market-submit ai", String(e).slice(0, 200));
-      }
-    }
-  }
+  if (!previewPaths.length) autoFlags.add("no-preview");
 
   const { data: created, error } = await admin.from("market_listings").insert({
     seller_id: user.id,
