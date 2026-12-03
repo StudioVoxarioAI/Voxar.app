@@ -286,7 +286,6 @@ Když webhook `account.updated` chybí, stav prodejce se stejně obnoví při ot
 | `STRIPE_SECRET_KEY` | ano | už existuje (obchod); musí patřit účtu se zapnutým Connect |
 | `STRIPE_WEBHOOK_SECRET` | ano | už existuje (platformní koncový bod) |
 | `STRIPE_CONNECT_WEBHOOK_SECRET` | doporučené | podpisový klíč Connect koncového bodu (`account.updated`) |
-| `GOOGLE_GEMINI_API_KEY` | volitelné | AI kontrola náhledů; bez něj se AI přeskočí a nabídka dostane příznak `ai:unchecked` |
 
 Žádné klíče nepatří do kódu ani do `VITE_*` proměnných.
 
@@ -317,8 +316,8 @@ Když webhook `account.updated` chybí, stav prodejce se stejně obnoví při ot
 
 1. Každá nová nabídka má stav **Čeká na schválení** (`pending`) a veřejně není vidět.
 2. Automaticky: filtr nevhodných slov (CZ + EN, celé slovo, bez ohledu na diakritiku a záměny 0/1/3/4/@) na název,
-   popis a štítky – nález = nabídka se vůbec neuloží. AI (Gemini) zkontroluje náhledy – nález
-   (`ai:nsfw`, `ai:gore`, `ai:hate`, `ai:scam`) se jen zvýrazní moderátorovi.
+   popis a štítky – nález = nabídka se vůbec neuloží. Náhledy kontroluje moderátor ručně – tržiště
+   nevolá žádnou placenou AI službu. Nabídka bez náhledu dostane příznak `no-preview`.
 3. Admin / editor na **`/admin/modely`** (odkaz v Administraci → Zakázky → Modely) vidí frontu, náhledy, příznaky,
    může soubor stáhnout, **schválit**, **zamítnout** s poznámkou, nebo schválený model **odstranit**.
 4. Kupující mohou model **nahlásit**; nahlášení jsou ve stejné stránce na záložce „Nahlášení“.

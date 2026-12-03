@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { ListingUploadForm } from "@/components/market/ListingUploadForm";
 import { useAuth } from "@/contexts/AuthContext";
 import {
-  categoryOf, formatPrice, invokeMarket, marketDb, previewUrl, STATUS_LABEL, type MarketListing, type SellerStatus,
+  categoryOf, formatPrice, invokeMarket, marketDb, STATUS_LABEL, usePreviewUrls, type MarketListing, type SellerStatus,
 } from "@/lib/market";
 import { BadgeCheck, Box, Circle, CircleCheck, Download, ExternalLink, Loader2, ShieldCheck, ShoppingCart, Store, Wallet } from "lucide-react";
 
@@ -41,6 +41,7 @@ const SellerCenter = () => {
   const [status, setStatus] = useState<SellerStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [listings, setListings] = useState<MarketListing[]>([]);
+  const previewUrls = usePreviewUrls(listings.map((l) => l.preview_paths[0]));
   const [loading, setLoading] = useState(true);
   const [dob, setDob] = useState("");
   const [busy, setBusy] = useState<"onboard" | "dashboard" | null>(null);
@@ -181,7 +182,7 @@ const SellerCenter = () => {
             <h2 className="font-display font-bold text-xl">Jak to funguje</h2>
             <ol className="list-decimal list-inside space-y-1.5 text-muted-foreground">
               <li>Nahraj model z Voxario Studio Engine nebo formulářem níže.</li>
-              <li>Automatický filtr a AI zkontrolují text i náhledy, pak model schválí moderátor.</li>
+              <li>Automatický filtr zkontroluje název, popis a štítky, náhledy pak projde a model schválí moderátor.</li>
               <li>Cenu (0 Kč = zdarma, jinak 15–50 000 Kč) a podíl pro platformu (0–100 %) si nastavíš sám.</li>
               <li>Kupující platí kartou, Apple Pay nebo Google Pay. Peníze jdou přes Stripe přímo na tvůj účet.</li>
             </ol>
@@ -204,7 +205,7 @@ const SellerCenter = () => {
               {listings.map((l) => (
                 <div key={l.id} className="py-3 flex gap-3 items-start">
                   <div className="h-14 w-16 shrink-0 rounded-md overflow-hidden bg-muted/40 grid place-items-center">
-                    {l.preview_paths[0] ? <img src={previewUrl(l.preview_paths[0])} alt="" className="h-full w-full object-cover" /> : <Box className="h-5 w-5 text-muted-foreground" />}
+                    {l.preview_paths[0] && previewUrls[l.preview_paths[0]] ? <img src={previewUrls[l.preview_paths[0]]} alt="" className="h-full w-full object-cover" /> : <Box className="h-5 w-5 text-muted-foreground" />}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
