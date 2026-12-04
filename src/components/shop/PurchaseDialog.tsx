@@ -3,12 +3,12 @@ import { QRCodeSVG } from "qrcode.react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Landmark, QrCode, ShieldAlert, Loader2, CheckCircle2, Copy, CreditCard } from "lucide-react";
+import { Landmark, QrCode, ShieldAlert, Loader2, CheckCircle2, Copy, CreditCard, LogIn } from "lucide-react";
 import { toast } from "sonner";
 import { czAccountFromIban, spayd, variableSymbol } from "@/lib/payments";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Checkbox } from "@/components/ui/checkbox";
 import { LEGAL_VERSION } from "@/components/legal/LegalPage";
 import type { ShopSettings } from "@/hooks/useShop";
@@ -47,6 +47,14 @@ export function PurchaseDialog({
   renewalId = null,
 }: Props) {
   const { user } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  // nepřihlášený: přihlášení a pak zpět na tuto stránku (Auth přijímá jen čistou cestu)
+  const goSignIn = () => {
+    onOpenChange(false);
+    const path = /^\/(?!\/)[\w\-/]*$/.test(location.pathname) ? location.pathname : "/obchod";
+    navigate(`/auth?next=${encodeURIComponent(path).replace(/%2F/g, "/")}`);
+  };
   const [saving, setSaving] = useState(false);
   const [recorded, setRecorded] = useState(false);
   const lastKey = useRef<string>("");
@@ -92,7 +100,7 @@ export function PurchaseDialog({
   const [paying, setPaying] = useState(false);
   const payByCard = async () => {
     if (!user) {
-      toast.error("Pro platbu kartou se prosím přihlas.");
+      goSignIn();
       return;
     }
     if (!consented) {
@@ -132,7 +140,7 @@ export function PurchaseDialog({
 
   const record = async (method: "qr") => {
     if (!user) {
-      toast.error("Pro dokončení objednávky se prosím přihlas.");
+      goSignIn();
       return;
     }
     if (!consented) {
@@ -199,9 +207,18 @@ export function PurchaseDialog({
 
         <div className="space-y-4">
           {!user && (
-            <p className="text-sm text-destructive">
-              Přihlas se, ať můžeme nákup přiřadit k tvému účtu a rámeček aktivovat automaticky.
-            </p>
+            <Card className="border-primary/60 bg-primary/5 p-4 space-y-3">
+              <p className="text-sm font-medium">
+                {kind === "donation"
+                  ? "Pro platbu se nejdřív přihlas – podporu pak uvidíš u svého účtu."
+                  : kind === "frame"
+                    ? "Pro nákup se nejdřív přihlas – rámeček ti pak aktivujeme automaticky."
+                    : "Pro nákup se nejdřív přihlas – nákup přiřadíme k tvému účtu."}
+              </p>
+              <Button className="w-full" onClick={goSignIn}>
+                <LogIn className="h-4 w-4 mr-2" /> Přihlásit se / Zaregistrovat
+              </Button>
+            </Card>
           )}
 
           <div className="space-y-2 rounded-md border border-border p-3 text-xs leading-relaxed">
@@ -240,7 +257,9 @@ export function PurchaseDialog({
                 <CreditCard className="h-4 w-4 text-primary" /> Platba kartou
               </div>
               {!user ? (
-                <p className="text-sm text-muted-foreground">Platba kartou je dostupná po přihlášení.</p>
+                <Button variant="outline" className="w-full" onClick={goSignIn}>
+                  <LogIn className="h-4 w-4 mr-2" /> Přihlásit se a zaplatit kartou
+                </Button>
               ) : amount < 15 ? (
                 <p className="text-sm text-muted-foreground">Kartou lze platit od 15 Kč – pro menší částku použij převod.</p>
               ) : (
@@ -263,7 +282,9 @@ export function PurchaseDialog({
               <Landmark className="h-4 w-4 text-primary" /> Bankovní převod / QR platba
             </div>
             {!user ? (
-              <p className="text-sm text-muted-foreground">Platební údaje se zobrazí po přihlášení.</p>
+              <Button variant="outline" className="w-full" onClick={goSignIn}>
+                <LogIn className="h-4 w-4 mr-2" /> Přihlásit se a zobrazit QR platbu
+              </Button>
             ) : !account && !qr ? (
               <p className="text-sm text-muted-foreground">Bankovní účet pro platbu zatím není nastaven.</p>
             ) : !consented ? (
