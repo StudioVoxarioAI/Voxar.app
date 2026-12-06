@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Odstranění znaku výrobce z textury vygenerovaného auta (licence: auta ve hře nesmí nést značku).
 
-  python3 tools/lef_debadge.py model.glb  front|rear z_stred y_stred polomer_z polomer_y posun_z  [... další oblasti po šesti]
+  python3 tools/lef_debadge.py model.glb  front|rear|left|right z_stred (na bocích x_stred) y_stred polomer_z polomer_y posun_z  [... další oblasti po šesti]
 
 Znak se hledá v souřadnicích modelu (glb z Meshy: délka po ose X, předek na −X, výška Y, šířka Z).
 Texely, jejichž 3D poloha leží v elipse (Z, Y) na přední / zadní stěně, se přebarví klonem stejné
 výšky posunutým do strany o `posun_z` (mřížka a karoserie jsou vodorovně stejnorodé), okraj se prolne.
 U oblasti uprostřed (z_stred = 0) se klonuje symetricky od středu, jinak z + posun_z; posun „y0.05“ klonuje svisle,
-„#141414“ oblast vyplní barvou.
+„#141414“ oblast vyplní barvou; „front:box“ = obdélníková oblast (SPZ).
 Místo znaku najdeš ortografickým pohledem (souřadnice v obrázku: 800 px = 1 jednotka modelu).
 """
 import io
@@ -74,32 +74,43 @@ def main():
     vy, vx = np.nonzero(valid)
     tree = cKDTree(pos[vy, vx])
     xmin, xmax = P[:, 0].min(), P[:, 0].max()
+    zmin, zmax = P[:, 2].min(), P[:, 2].max()
     k = 0
     total = 0
     while k + 5 < len(specs):
-        side = specs[k]
+        side, _, shape = specs[k].partition(":")   # "front:box" = obdélník (SPZ), jinak elipsa
         vert = specs[k + 5].startswith("y")   # "y0.05" = klon posunutý svisle (nápis mezi světly)
         solid = specs[k + 5].startswith("#")  # "#141414" = vyplnit barvou (střed mřížky)
         zc, yc, rz, ry = (float(x) for x in specs[k + 1:k + 5])
         dz = 0.0 if solid else float(specs[k + 5].lstrip("y"))
         k += 6
         q = pos[vy, vx]
-        face = (q[:, 0] < xmin + .25) if side == "front" else (q[:, 0] > xmax - .25)
-        rr = np.sqrt(((q[:, 2] - zc) / rz) ** 2 + ((q[:, 1] - yc) / ry) ** 2)
+        hz = 2   # vodorovná souřadnice oblasti: Z na předku / zádi, X na bocích (left = −Z, right = +Z)
+        if side == "front":
+            face = q[:, 0] < xmin + .25
+        elif side == "rear":
+            face = q[:, 0] > xmax - .25
+        else:
+            hz = 0
+            face = (q[:, 2] < zmin + .12) if side == "left" else (q[:, 2] > zmax - .12)
+        if shape == "box":
+            rr = np.maximum(np.abs(q[:, hz] - zc) / rz, np.abs(q[:, 1] - yc) / ry) * 1.2
+        else:
+            rr = np.sqrt(((q[:, hz] - zc) / rz) ** 2 + ((q[:, 1] - yc) / ry) ** 2)
         sel = face & (rr < 1.25)
         src = q[sel].copy()
         if vert:
             src[:, 1] = src[:, 1] + dz
-        elif zc == 0:
+        elif zc == 0 and hz == 2:
             src[:, 2] = np.where(src[:, 2] >= 0, src[:, 2] + dz, src[:, 2] - dz)
         else:
-            src[:, 2] = src[:, 2] + dz
+            src[:, hz] = src[:, hz] + dz
         _, idx = tree.query(src)
-        blend = np.clip((1.25 - rr[sel]) / .25, 0, 1)[:, None]
+        blend = np.clip((1.25 - rr[sel]) / (.05 if shape == "box" else .25), 0, 1)[:, None]
         ty, tx = vy[sel], vx[sel]
         fill = np.array([int(specs[k - 1][i:i + 2], 16) for i in (1, 3, 5)], np.float32) if solid else tex[vy[idx], vx[idx]]
         if solid:   # jemná zrnitost, ať plocha nepůsobí jako nalepená
-            fill = fill[None, :] * (0.85 + 0.3 * np.random.default_rng(1).random((len(ty), 1)))
+            fill = fill[None, :] * (0.98 + 0.04 * np.random.default_rng(1).random((len(ty), 1)))
         tex[ty, tx] = tex[ty, tx] * (1 - blend) + fill * blend
         print(f"{side}: přebarveno {int(sel.sum())} texelů (z={zc}, y={yc}, r={rz}x{ry}, posun {dz})")
     out = io.BytesIO()
