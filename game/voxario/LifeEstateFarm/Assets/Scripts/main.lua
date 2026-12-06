@@ -516,6 +516,7 @@ local function Selftest()
     bank.Deposit(500)
     bank.open = true; timer.sleep(0.6); shot("28-banka-ui"); bank.open = false
     dealer.open = true; timer.sleep(0.6); shot("29-prodejna-ui"); dealer.open = false
+    G.money = 30000   -- ceny strojů v Kč: na všechny tři musí stačit
     dealer.Buy("tractor"); dealer.Buy("trailer"); dealer.Buy("mower")
     local cnt = #vehicles.list
     game.log("SELFTEST stroje koupeny: " .. cnt .. ", peníze " .. items.Money(G.money))
@@ -650,7 +651,11 @@ function on_start()
     if game.custom_pause then game.custom_pause(true) end
     creator.LoadList()
     creator.ShowPreview(creator.New())
-    if game.selftest() then timer.start(Selftest); return end
+    -- chyba v samotestu = konec s chybou (dřív korutina umřela a hra běžela až do vypršení limitu CI)
+    if game.selftest() then timer.start(function()
+        local ok, err = pcall(Selftest)
+        if not ok then game.log("Script error (selftest): " .. tostring(err)); game.quit() end
+    end); return end
     nextWeather = game.time() + 300
 end
 
@@ -689,7 +694,16 @@ local function machineKeys()
     if input.pressed("T") and (t.sink or 0) > 0.12 then dealer.Tow() end
 end
 
+-- samotest: průběžný záznam (snímky za sekundu, načítání) – kvůli zaseknutí v CI
+local dbgT, dbgN = 0, 0
 function on_update(dt)
+    if G.selftest or game.env("VOXARIO_SELFTEST_ONLY") then
+        dbgN = dbgN + 1
+        if os.clock() - dbgT > 20 then
+            game.log(string.format("SELFTEST tik: %d snímků, dt %.3f, načítání %d, mode %s", dbgN, dt, _G.world.loading and _G.world.loading() or -1, tostring(G.mode)))
+            dbgT, dbgN = os.clock(), 0
+        end
+    end
     if G.mode == "menu" then
         creator.Update(dt)
         if not G.freeCam and creator.preview then
