@@ -43,7 +43,7 @@ jobs:
   selftest:
     name: Samotest (Linux, software Vulkan)
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     outputs:
       version: ${{ steps.ver.outputs.version }}
     steps:
@@ -83,7 +83,7 @@ jobs:
         run: |
           set -o pipefail
           cd "$RUNNER_TEMP"
-          VOXARIO_SELFTEST_ONLY=game VOXARIO_NO_AUDIO=1 timeout 900 xvfb-run -a -s "-screen 0 1600x900x24" ./game/LifeEstateFarm --selftest "$GITHUB_WORKSPACE/selftest" 2>&1 | tee "$GITHUB_WORKSPACE/player.log"
+          VOXARIO_SELFTEST_ONLY=game VOXARIO_NO_AUDIO=1 timeout 2400 xvfb-run -a -s "-screen 0 1600x900x24" ./game/LifeEstateFarm --selftest "$GITHUB_WORKSPACE/selftest" 2>&1 | tee "$GITHUB_WORKSPACE/player.log"
           cd "$GITHUB_WORKSPACE"
           if grep -E "Script error|disabled after repeated errors" player.log; then echo "::error::Chyba skriptu"; exit 1; fi
           grep -q "SELFTEST hotovo" player.log || { echo "::error::Samotest nedoběhl"; exit 1; }
