@@ -1,0 +1,14 @@
+{
+  "EngineVersion": "1.42.0",
+  "Entities": [
+    { "Id": 1, "Name": "Game", "Script": "Scripts/main.lua", "Position": [0, 0, 0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1], "Visible": false },
+    { "Id": 2, "Name": "Camera", "Camera": { "Fov": 70.0, "Follow": "", "Offset": [0, 3, 6] },
+      "Position": [8, 3, 24], "Rotation": [-6, 20, 0], "Scale": [1, 1, 1], "Visible": true }
+  ],
+  "Environment": {
+    "DayNight": true, "RealTime": false, "TimeOfDay": 9.0, "DayLengthMinutes": 48.0, "Latitude": 50.0, "DayOfYear": 165,
+    "FogDensity": 0.00045, "FogHeight": 0.0, "FogFalloff": 0.03, "Haze": 0.35, "Stars": 1.0, "Bloom": 0.08,
+    "Vignette": 0.12, "ShadowDistance": 220.0, "NightExposure": 1.4, "SunIntensity": 3.2, "Ambient": 0.55, "Exposure": 0.95
+  },
+  "Timeline": { "Length": 5.0, "Loop": true }
+}

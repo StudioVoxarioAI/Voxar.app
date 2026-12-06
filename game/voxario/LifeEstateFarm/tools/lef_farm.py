@@ -1,0 +1,476 @@
+#!/usr/bin/env python3
+"""Stavby a vybavení farmy Life Estate Farm ve skutečné velikosti (vlastní tvorba, generováno kódem).
+
+  python3 tools/lef_textures.py      # nejdřív fotoskenové materiály (Assets/Textures/build)
+  python3 tools/lef_farm.py          -> Assets/Models/farm/*.glb
+
+Rozměry podle skutečných venkovských staveb (metry):
+  statek      14 x 10 m, přízemí 2,8 m světlé výšky, obytné podkroví, sedlová střecha 40°, hřeben 9 m,
+              dveře 1,1 x 2,2 m, okna 1,2 x 1,4 m (parapet 0,9 m), zdi 0,45 m; uvnitř chodba se schodištěm,
+              obývací pokoj, kuchyně, v podkroví ložnice
+  stodola     24 x 14 m, stěny 6 m, vrata 4,6 x 4,6 m na obou štítech (projede traktor s vlekem), betonová podlaha
+  kůlna       8 x 5 m, otevřená vpředu, pultová střecha (nářadí, kolečko)
+  plot        dřevěný ohradník, pole 3 m
+Celá stavba je jeden model s kolizí sítě (collider = "mesh"): zdi, schody, podlahy i nábytek.
+Počátek modelu = střed půdorysu na úrovni terénu, vchod míří na +Z.
+"""
+from __future__ import annotations
+
+import math
+import os
+import pathlib
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from meshkit import Mesh, box, cylinder, merge, write_glb  # noqa: E402
+
+HERE = pathlib.Path(__file__).resolve().parent
+OUT = HERE.parent / "Assets" / "Models" / "farm"
+TEX = HERE.parent / "Assets" / "Textures" / "build"
+
+
+def pbr(name, tile, **extra):
+    return dict(name=name, texture=str(TEX / f"{name}_basecolor.jpg"), normal=str(TEX / f"{name}_normal.jpg"),
+                orm=str(TEX / f"{name}_orm.jpg"), uv_scale=tile, roughness=1.0, **extra)
+
+
+PLASTER = pbr("omitka", 2.5)
+TILES = pbr("tasky", 2.0, uv_swap=True)
+PLANKS = pbr("prkna", 2.4)
+FLOOR = pbr("podlaha", 2.0)
+BRICK = pbr("cihla", 1.6)
+CONCRETE = pbr("beton", 3.0)
+WALL_IN = pbr("stena", 2.0)
+TILE_FLOOR = pbr("dlazba", 1.2)
+TIMBER = pbr("tramy", 1.6)
+GLASS = dict(name="glass", color=(0.05, 0.07, 0.08), roughness=0.05, metallic=0.2)
+FRAME = dict(name="window frame", color=(0.92, 0.92, 0.9), roughness=0.45)
+STEEL = dict(name="steel", color=(0.55, 0.56, 0.58), roughness=0.4, metallic=0.9)
+DARK_METAL = dict(name="dark metal", color=(0.06, 0.06, 0.065), roughness=0.5, metallic=0.7)
+FABRIC = dict(name="fabric", color=(0.32, 0.36, 0.42), roughness=0.95)
+LINEN = dict(name="linen", color=(0.86, 0.84, 0.8), roughness=0.9)
+CERAMIC = dict(name="ceramic", color=(0.94, 0.94, 0.93), roughness=0.25)
+COUNTER = dict(name="countertop", color=(0.2, 0.19, 0.18), roughness=0.35)
+LAMP = dict(name="lamp", color=(1.0, 0.95, 0.85), emissive=(1.0, 0.86, 0.66), emissive_strength=3.0)
+
+
+class Builder:
+    """Sbírá geometrii podle materiálu (jeden primitiv na materiál = málo draw callů)."""
+
+    def __init__(self):
+        self.parts: dict[str, tuple[list, dict]] = {}
+
+    def add(self, mesh: Mesh, mat: dict):
+        key = mat["name"]
+        if key not in self.parts:
+            self.parts[key] = ([], mat)
+        self.parts[key][0].append(mesh)
+
+    def box(self, mat, x0, y0, z0, x1, y1, z1):
+        if x1 - x0 < 1e-4 or y1 - y0 < 1e-4 or z1 - z0 < 1e-4:
+            return
+        self.add(box(x1 - x0, y1 - y0, z1 - z0, center=((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)), mat)
+
+    def save(self, name):
+        OUT.mkdir(parents=True, exist_ok=True)
+        parts = [(merge(*meshes), mat) for meshes, mat in self.parts.values()]
+        write_glb(str(OUT / f"{name}.glb"), parts, name=name)
+        tris = sum(len(m.I) for m, _ in parts)
+        print(f"{name}.glb: {len(parts)} materiálů, {tris} trojúhelníků")
+
+
+def wall(b: Builder, mat, axis, fixed0, fixed1, a0, a1, y0, y1, openings=()):
+    """Zeď podél osy `axis` ('x' nebo 'z') od a0 do a1, tloušťka fixed0..fixed1 v druhé ose.
+    openings = [(střed, šířka, spodek, vršek)] – otvory (dveře, okna) se vynechají."""
+    def piece(s0, s1, h0, h1):
+        if axis == "x":
+            b.box(mat, s0, h0, fixed0, s1, h1, fixed1)
+        else:
+            b.box(mat, fixed0, h0, s0, fixed1, h1, s1)
+    cur = a0
+    for c, w, bot, top in sorted(openings):
+        o0, o1 = c - w / 2, c + w / 2
+        piece(cur, o0, y0, y1)
+        piece(o0, o1, y0, bot)
+        piece(o0, o1, top, y1)
+        cur = o1
+    piece(cur, a1, y0, y1)
+
+
+def window(b: Builder, axis, plane, c, w, bot, top, thick):
+    """Rám a sklo okna v otvoru (plane = střed tloušťky zdi)."""
+    f = 0.07
+    if axis == "x":
+        b.box(FRAME, c - w / 2, bot, plane - 0.05, c + w / 2, bot + f, plane + 0.05)
+        b.box(FRAME, c - w / 2, top - f, plane - 0.05, c + w / 2, top, plane + 0.05)
+        b.box(FRAME, c - w / 2, bot, plane - 0.05, c - w / 2 + f, top, plane + 0.05)
+        b.box(FRAME, c + w / 2 - f, bot, plane - 0.05, c + w / 2, top, plane + 0.05)
+        b.box(FRAME, c - 0.03, bot, plane - 0.05, c + 0.03, top, plane + 0.05)
+        b.box(GLASS, c - w / 2 + f, bot + f, plane - 0.01, c + w / 2 - f, top - f, plane + 0.01)
+        b.box(FRAME, c - w / 2 - 0.05, bot - 0.05, plane - thick / 2 - 0.08, c + w / 2 + 0.05, bot, plane + thick / 2 + 0.08)
+    else:
+        b.box(FRAME, plane - 0.05, bot, c - w / 2, plane + 0.05, bot + f, c + w / 2)
+        b.box(FRAME, plane - 0.05, top - f, c - w / 2, plane + 0.05, top, c + w / 2)
+        b.box(FRAME, plane - 0.05, bot, c - w / 2, plane + 0.05, top, c - w / 2 + f)
+        b.box(FRAME, plane - 0.05, bot, c + w / 2 - f, plane + 0.05, top, c + w / 2)
+        b.box(FRAME, plane - 0.05, bot, c - 0.03, plane + 0.05, top, c + 0.03)
+        b.box(GLASS, plane - 0.01, bot + f, c - w / 2 + f, plane + 0.01, top - f, c + w / 2 - f)
+        b.box(FRAME, plane - thick / 2 - 0.08, bot - 0.05, c - w / 2 - 0.05, plane + thick / 2 + 0.08, bot, c + w / 2 + 0.05)
+
+
+def prism_x(poly_yz, x0, x1):
+    """Konvexní mnohoúhelník v rovině YZ vytažený podél X (štít domu)."""
+    n = len(poly_yz)
+    P, I = [], []
+    for x in (x0, x1):
+        for y, z in poly_yz:
+            P.append((x, y, z))
+    for k in range(1, n - 1):
+        I.append((0, k + 1, k))
+        I.append((n, n + k, n + k + 1))
+    for k in range(n):
+        a, c = k, (k + 1) % n
+        I.append((a, c, n + c))
+        I.append((a, n + c, n + a))
+    m = Mesh(np.array(P, np.float32), np.array(I))
+    m.flat = True
+    return m
+
+
+def gable_roof(b: Builder, mat, x0, x1, z0, z1, y_eave, pitch, overhang=0.6, thick=0.22):
+    """Sedlová střecha s hřebenem podél X; vrací výšku hřebene."""
+    half = (z1 - z0) / 2
+    zc = (z0 + z1) / 2
+    rise = half * math.tan(math.radians(pitch))
+    slope = math.hypot(half + overhang, (half + overhang) * math.tan(math.radians(pitch)))
+    for side in (-1, 1):
+        m = box(x1 - x0 + 2 * overhang, thick, slope, center=(0, 0, 0))
+        m.rotate(side * pitch, 0, 0)
+        m.translate((x0 + x1) / 2, 0, 0)
+        # střed desky: polovina sklonu od hřebene
+        dz = side * (half + overhang) / 2
+        dy = y_eave + rise - (half + overhang) / 2 * math.tan(math.radians(pitch))
+        m.translate(0, dy + thick / 2 / math.cos(math.radians(pitch)), zc + dz)
+        b.add(m, mat)
+    # hřebenáč
+    b.box(mat, x0 - overhang, y_eave + rise + 0.02, zc - 0.18, x1 + overhang, y_eave + rise + 0.28, zc + 0.18)
+    return y_eave + rise
+
+
+def stairs(b: Builder, mat, x0, x1, z_start, z_end, y0, y1, steps):
+    """Schodiště podél Z (z_start dole -> z_end nahoře), plné stupně (kolize kapsle)."""
+    run = (z_end - z_start) / steps
+    rise = (y1 - y0) / steps
+    for i in range(steps):
+        za, zb = sorted((z_start + i * run, z_start + (i + 1) * run))
+        b.box(mat, x0, y0, za, x1, y0 + (i + 1) * rise, zb)
+
+
+# ------------------------------------------------------------------ nábytek
+def table(b, x, z, y, w=1.6, d=0.9, h=0.76):
+    b.box(TIMBER, x - w / 2, y + h - 0.05, z - d / 2, x + w / 2, y + h, z + d / 2)
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            b.box(TIMBER, x + sx * (w / 2 - 0.08) - 0.03, y, z + sz * (d / 2 - 0.08) - 0.03,
+                  x + sx * (w / 2 - 0.08) + 0.03, y + h - 0.05, z + sz * (d / 2 - 0.08) + 0.03)
+
+
+def chair(b, x, z, y, facing):
+    b.box(TIMBER, x - 0.22, y + 0.44, z - 0.22, x + 0.22, y + 0.48, z + 0.22)
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            b.box(TIMBER, x + sx * 0.19 - 0.02, y, z + sz * 0.19 - 0.02, x + sx * 0.19 + 0.02, y + 0.44, z + sz * 0.19 + 0.02)
+    bz = z - 0.2 * facing
+    b.box(TIMBER, x - 0.22, y + 0.48, bz - 0.02, x + 0.22, y + 0.95, bz + 0.02)
+
+
+def sofa(b, x0, x1, z, y, depth=0.9, facing=1):
+    zb = z - facing * depth / 2
+    b.box(FABRIC, x0, y, min(z - depth / 2, z + depth / 2), x1, y + 0.42, max(z - depth / 2, z + depth / 2))
+    b.box(FABRIC, x0, y, min(zb, zb + facing * 0.22), x1, y + 0.85, max(zb, zb + facing * 0.22))
+    for xa in (x0, x1 - 0.2):
+        b.box(FABRIC, xa, y, z - depth / 2, xa + 0.2, y + 0.62, z + depth / 2)
+
+
+def bed(b, x, z, y, w=1.6, l=2.1):
+    b.box(TIMBER, x - w / 2 - 0.05, y, z - l / 2 - 0.05, x + w / 2 + 0.05, y + 0.32, z + l / 2 + 0.05)
+    b.box(LINEN, x - w / 2, y + 0.32, z - l / 2, x + w / 2, y + 0.55, z + l / 2)
+    b.box(TIMBER, x - w / 2 - 0.05, y, z - l / 2 - 0.1, x + w / 2 + 0.05, y + 1.0, z - l / 2 - 0.05)
+    b.box(LINEN, x - w / 2 + 0.1, y + 0.55, z - l / 2 + 0.05, x + w / 2 - 0.1, y + 0.68, z - l / 2 + 0.5)
+
+
+def kitchen(b, x0, x1, zwall, y, depth=0.62):
+    """Kuchyňská linka u zdi (zwall = líc zdi, linka míří do místnosti na +Z nebo -Z podle znaménka)."""
+    s = 1 if depth > 0 else -1
+    za, zb = sorted((zwall, zwall + depth))
+    b.box(TIMBER, x0, y, za, x1, y + 0.86, zb)
+    b.box(COUNTER, x0 - 0.02, y + 0.86, za, x1 + 0.02, y + 0.9, zb + (0.02 if s > 0 else 0))
+    # dřez a varná deska
+    xm = (x0 + x1) / 2
+    b.box(STEEL, xm - 0.4, y + 0.9, za + 0.1, xm + 0.05, y + 0.905, zb - 0.1)
+    b.box(DARK_METAL, x0 + 0.2, y + 0.9, za + 0.06, x0 + 0.8, y + 0.905, zb - 0.06)
+    # horní skříňky
+    zu0, zu1 = sorted((zwall, zwall + 0.35 * s))
+    b.box(TIMBER, x0, y + 1.45, zu0, x1, y + 2.15, zu1)
+
+
+def fridge(b, x, z, y):
+    b.box(CERAMIC, x - 0.3, y, z - 0.32, x + 0.3, y + 1.85, z + 0.32)
+
+
+def wardrobe(b, x0, x1, z0, z1, y, h=2.1):
+    b.box(TIMBER, x0, y, z0, x1, y + h, z1)
+
+
+def stove(b, x, z, y):
+    """Kachlová kamna (obývák)."""
+    b.box(BRICK, x - 0.5, y, z - 0.4, x + 0.5, y + 1.5, z + 0.4)
+    b.box(DARK_METAL, x - 0.25, y + 0.35, z + 0.4, x + 0.25, y + 0.75, z + 0.42)
+
+
+def ceiling_lamp(b, x, z, y):
+    b.box(DARK_METAL, x - 0.01, y - 0.45, z - 0.01, x + 0.01, y, z + 0.01)
+    b.add(cylinder(0.22, 0.08, 0.18, seg=16).translate(x, y - 0.6, z), LAMP)
+
+
+# ------------------------------------------------------------------ statek
+def farmhouse():
+    b = Builder()
+    W, D = 14.0, 10.0
+    x0, x1, z0, z1 = -W / 2, W / 2, -D / 2, D / 2
+    t = 0.45            # tloušťka obvodové zdi (omítka venku 0,25 + vnitřní vrstva 0,2)
+    fy = 0.45           # podlaha přízemí nad terénem (3 schody)
+    ceil = fy + 2.8     # strop přízemí
+    slab = ceil + 0.3   # podlaha podkroví
+    knee = slab + 1.1   # nadezdívka podkroví
+    # sokl z cihel a základová deska
+    b.box(BRICK, x0 - 0.05, -0.6, z0 - 0.05, x1 + 0.05, 0.4, z1 + 0.05)
+    b.box(FLOOR, x0 + t, 0.4, z0 + t, x1 - t, fy, z1 - t)
+    # zápraží se schody před vchodem
+    for i in range(3):
+        b.box(CONCRETE, -1.4, -0.3, z1, 1.4, 0.15 * (i + 1), z1 + 1.2 - i * 0.3)
+    door_w, door_h = 1.1, 2.2
+    win = lambda c: (c, 1.2, fy + 0.9, fy + 2.3)  # noqa: E731
+    front = [(0.0, door_w, fy, fy + door_h), win(-4.6), win(-2.4), win(2.4), win(4.6)]
+    back = [(0.0, 1.0, fy, fy + door_h), win(-4.6), win(4.6), win(2.8)]
+    side = [win(-2.2), win(2.2)]
+    top = knee
+    for mat, a, bb in ((PLASTER, 0.0, 0.25), (WALL_IN, 0.25, t)):
+        wall(b, mat, "x", z1 - bb, z1 - a, x0 + a, x1 - a, 0.4, top, front)
+        wall(b, mat, "x", z0 + a, z0 + bb, x0 + a, x1 - a, 0.4, top, back)
+        wall(b, mat, "z", x0 + a, x0 + bb, z0 + bb, z1 - bb, 0.4, top, side)
+        wall(b, mat, "z", x1 - bb, x1 - a, z0 + bb, z1 - bb, 0.4, top, side)
+    for c, w, bot, tp in front[1:]:
+        window(b, "x", z1 - t / 2, c, w, bot, tp, t)
+    for c, w, bot, tp in back[1:]:
+        window(b, "x", z0 + t / 2, c, w, bot, tp, t)
+    for c, w, bot, tp in side:
+        window(b, "z", x0 + t / 2, c, w, bot, tp, t)
+        window(b, "z", x1 - t / 2, c, w, bot, tp, t)
+    # vnitřní příčky (obývák | chodba | kuchyně), dveřní otvory
+    for xw in (-2.0, 2.0):
+        wall(b, WALL_IN, "z", xw - 0.08, xw + 0.08, z0 + t, z1 - t, fy, ceil, [(2.5, 1.0, fy, fy + 2.1), (-3.0, 1.0, fy, fy + 2.1)])
+    # strop přízemí s otvorem pro schodiště (x 0,3..1,6, z -1,7..3,1)
+    sx0, sx1, sz0, sz1 = 0.3, 1.6, -1.7, 3.1
+    b.box(FLOOR, x0 + t, ceil, z0 + t, sx0, slab, z1 - t)
+    b.box(FLOOR, sx1, ceil, z0 + t, x1 - t, slab, z1 - t)
+    b.box(FLOOR, sx0, ceil, z0 + t, sx1, slab, sz0)
+    b.box(FLOOR, sx0, ceil, sz1, sx1, slab, z1 - t)
+    # schodiště: 16 stupňů (výška 0,19 m, hloubka 0,3 m) od chodby k podkroví
+    stairs(b, TIMBER, sx0 + 0.02, sx1 - 0.02, sz1 - 0.05, sz0 + 0.05, fy, slab, 16)
+    # zábradlí kolem otvoru v podkroví
+    b.box(TIMBER, sx0 - 0.05, slab, sz0, sx0, slab + 0.95, sz1)
+    b.box(TIMBER, sx0, slab + 0.9, sz1, sx1, slab + 0.95, sz1 + 0.05)
+    # štíty (trojúhelník nad nadezdívkou)
+    pitch = 40.0
+    rise = (D / 2) * math.tan(math.radians(pitch))
+    gable = [(knee, z0), (knee, z1), (knee + rise, 0.0)]
+    b.add(prism_x(gable, x0, x0 + t), PLASTER)
+    b.add(prism_x(gable, x1 - t, x1), PLASTER)
+    # okna ve štítech (podkroví) – sklo na líci
+    for xs, sgn in ((x0, -1), (x1, 1)):
+        for c in (-1.4, 1.4):
+            plane = xs - sgn * 0.0
+            b.box(FRAME, plane - 0.04, knee + 0.5, c - 0.6, plane + 0.04, knee + 1.9, c + 0.6)
+            b.box(GLASS, plane - 0.05, knee + 0.57, c - 0.53, plane + 0.05, knee + 1.83, c + 0.53)
+    ridge = gable_roof(b, TILES, x0, x1, z0, z1, knee, pitch)
+    # podhled střechy zevnitř (trámy) – podkroví nepůsobí jako dutý model
+    for i in range(8):
+        xr = x0 + 0.8 + i * (W - 1.6) / 7
+        b.box(TIMBER, xr - 0.08, ridge - 0.5, -0.1, xr + 0.08, ridge - 0.3, 0.1)
+    # komín
+    b.box(BRICK, -4.9, ceil, -2.4, -4.2, ridge + 1.0, -1.7)
+    # dveře (pootevřené křídlo u vchodu)
+    b.box(TIMBER, -door_w / 2, fy, z1 - 0.06, -door_w / 2 + 0.05, fy + door_h, z1 + 0.9)
+
+    # --- přízemí: obývák (západ)
+    stove(b, -4.6, -2.0, fy)
+    sofa(b, -6.4, -3.6, 1.6, fy, facing=-1)
+    table(b, -5.0, 3.6, fy, 1.2, 0.7, 0.45)
+    wardrobe(b, -6.95, -6.55, -4.4, -2.8, fy, 1.9)
+    # kuchyně (východ)
+    kitchen(b, 2.4, 6.5, z0 + t, fy, 0.62)
+    fridge(b, 6.2, -1.6, fy)
+    table(b, 4.4, 2.6, fy)
+    for dx in (-0.5, 0.5):
+        chair(b, 4.4 + dx, 3.4, fy, -1)
+        chair(b, 4.4 + dx, 1.8, fy, 1)
+    b.box(TILE_FLOOR, 2.08, fy, z0 + t, x1 - t, fy + 0.01, z1 - t)
+    # chodba: věšák a botník u dveří
+    b.box(TIMBER, -1.9, fy, 3.6, -1.5, fy + 0.5, 4.4)
+    # lampy
+    for lx, lz in ((-4.5, 0.5), (4.4, 0.0), (0.0, 3.8), (-1.0, -3.5)):
+        ceiling_lamp(b, lx, lz, ceil)
+    # --- podkroví: ložnice
+    bed(b, -4.6, 1.0, slab)
+    wardrobe(b, -6.4, -5.8, -3.6, -1.4, slab, 1.6)
+    bed(b, 4.8, 1.0, slab, 1.0, 2.0)
+    table(b, 4.8, -3.4, slab, 1.2, 0.6)
+    chair(b, 4.8, -2.8, slab, -1)
+    ceiling_lamp(b, -3.5, 0.0, ridge - 0.5)
+    ceiling_lamp(b, 3.5, 0.0, ridge - 0.5)
+    b.save("farmhouse")
+    print(f"  statek: hřeben {ridge:.2f} m, podlaha přízemí {fy} m, podkroví {slab:.2f} m")
+
+
+# ------------------------------------------------------------------ stodola
+def barn():
+    b = Builder()
+    W, D, H = 24.0, 14.0, 6.0
+    x0, x1, z0, z1 = -W / 2, W / 2, -D / 2, D / 2
+    t = 0.2
+    b.box(CONCRETE, x0, -0.6, z0, x1, 0.1, z1)
+    gate = [(0.0, 4.6, 0.1, 4.7)]
+    wall(b, PLANKS, "z", x0, x0 + t, z0, z1, 0.1, H, gate)
+    wall(b, PLANKS, "z", x1 - t, x1, z0, z1, 0.1, H, gate)
+    wall(b, PLANKS, "x", z1 - t, z1, x0 + t, x1 - t, 0.1, H, [(6.0, 1.2, 0.1, 2.3)])
+    wall(b, PLANKS, "x", z0, z0 + t, x0 + t, x1 - t, 0.1, H)
+    # sloupy a vaznice
+    for i in range(7):
+        x = x0 + i * W / 6
+        for z in (z0 + 0.3, z1 - 0.3):
+            b.box(TIMBER, x - 0.12, 0.1, z - 0.12, x + 0.12, H, z + 0.12)
+        b.box(TIMBER, x - 0.1, H - 0.3, z0, x + 0.1, H - 0.1, z1)
+    pitch = 30.0
+    rise = (D / 2) * math.tan(math.radians(pitch))
+    gable = [(H, z0), (H, z1), (H + rise, 0.0)]
+    b.add(prism_x(gable, x0, x0 + t), PLANKS)
+    b.add(prism_x(gable, x1 - t, x1), PLANKS)
+    gable_roof(b, TILES, x0, x1, z0, z1, H, pitch, overhang=0.7)
+    # otevřená křídla vrat
+    for xs, out in ((x0, -1), (x1, 1)):
+        for s in (-1, 1):
+            xa, xb = sorted((xs, xs + out * 2.3))
+            za, zb = sorted((s * 2.35, s * 2.45))
+            b.box(PLANKS, xa, 0.15, za, xb, 4.7, zb)
+    # sklad: přepážka na seno
+    b.box(TIMBER, x0 + 0.2, 0.1, -3.0, x0 + 7.0, 1.2, -2.85)
+    b.save("barn")
+
+
+# ------------------------------------------------------------------ kůlna
+def shed():
+    b = Builder()
+    W, D, Hf, Hb = 8.0, 5.0, 3.2, 2.6
+    x0, x1, z0, z1 = -W / 2, W / 2, -D / 2, D / 2
+    b.box(CONCRETE, x0, -0.4, z0, x1, 0.08, z1)
+    b.box(PLANKS, x0, 0.08, z0, x1, Hb, z0 + 0.15)
+    for xs in (x0, x1 - 0.15):
+        b.box(PLANKS, xs, 0.08, z0, xs + 0.15, Hb, z1 - 0.2)
+    for x in (x0 + 0.1, 0.0, x1 - 0.1):
+        b.box(TIMBER, x - 0.08, 0.08, z1 - 0.3, x + 0.08, Hf, z1 - 0.14)
+    # pultová střecha (stoupá dopředu)
+    ang = math.degrees(math.atan((Hf - Hb) / D))
+    m = box(W + 0.6, 0.12, math.hypot(D, Hf - Hb) + 0.6).rotate(-ang, 0, 0).translate(0, (Hf + Hb) / 2 + 0.08, 0)
+    b.add(m, PLANKS)
+    # ponk a police
+    b.box(TIMBER, x0 + 0.3, 0.08, z0 + 0.2, x0 + 2.6, 0.9, z0 + 0.9)
+    for y in (1.3, 1.8):
+        b.box(TIMBER, 1.0, y, z0 + 0.15, x1 - 0.3, y + 0.04, z0 + 0.5)
+    b.save("shed")
+
+
+# ------------------------------------------------------------------ ploty, žlab, studna, kopka sena
+def fence():
+    b = Builder()
+    for x in (-1.5, 1.5):
+        b.add(cylinder(0.07, 0.07, 1.4, seg=8).translate(x, 0.5, 0), TIMBER)
+    for y in (0.45, 0.9, 1.3):
+        b.box(TIMBER, -1.55, y - 0.05, -0.03, 1.55, y + 0.05, 0.03)
+    b.save("fence")
+
+
+def hay_swath():
+    """Řádek posečené trávy (2 m): ~700 tenkých stébel položených napříč i podélně do nízkého valu (0,6 m
+    široký, do 0,18 m vysoký). Barvu (čerstvá zelená -> seno) nastavuje hra přes entity.material_color."""
+    rng = np.random.default_rng(7)
+    stems = []
+    for _ in range(700):
+        x = rng.uniform(-1.0, 1.0)
+        across = rng.normal(0.0, 0.16)
+        h = max(0.0, 0.17 * (1 - (across / 0.34) ** 2)) * rng.uniform(0.2, 1.0)
+        length = rng.uniform(0.25, 0.5)
+        m = box(length, 0.004, 0.007).rotate(rng.uniform(-25, 25), rng.uniform(-70, 70), rng.uniform(-18, 18))
+        m.translate(x, h + 0.01, across)
+        m.color((rng.uniform(0.85, 1.1),) * 3)
+        stems.append(m)
+    b = Builder()
+    b.add(merge(*stems), dict(name="hay", color=(0.58, 0.62, 0.3), roughness=0.9, double=True))
+    b.save("hay_swath")
+
+
+# ------------------------------------------------------------------ výkupna a smíšené zboží
+def shop():
+    """Venkovský obchod 14 x 10 m s výkupnou: prodejna (pult, regály, chladicí vitrína), vjezd do skladu."""
+    b = Builder()
+    W, D, H = 14.0, 10.0, 3.6
+    x0, x1, z0, z1 = -W / 2, W / 2, -D / 2, D / 2
+    t = 0.35
+    fy = 0.15
+    b.box(CONCRETE, x0 - 2.0, -0.5, z0, x1, fy, z1 + 2.5)   # podlaha a rampa před vchodem
+    win = lambda c: (c, 2.0, fy + 0.6, fy + 2.4)  # noqa: E731
+    front = [(-2.0, 1.4, fy, fy + 2.3), win(-5.0), win(1.5), (4.8, 3.2, fy, fy + 3.1)]
+    for mat, a, bb in ((PLASTER, 0.0, 0.2), (WALL_IN, 0.2, t)):
+        wall(b, mat, "x", z1 - bb, z1 - a, x0 + a, x1 - a, fy, H, front)
+        wall(b, mat, "x", z0 + a, z0 + bb, x0 + a, x1 - a, fy, H)
+        wall(b, mat, "z", x0 + a, x0 + bb, z0 + bb, z1 - bb, fy, H)
+        wall(b, mat, "z", x1 - bb, x1 - a, z0 + bb, z1 - bb, fy, H)
+    for c, w, bot, tp in front[1:3]:
+        window(b, "x", z1 - t / 2, c, w, bot, tp, t)
+    # příčka prodejna | sklad výkupny (sklad vpravo, vrata 3,2 m)
+    wall(b, WALL_IN, "z", 2.9, 3.1, z0 + t, z1 - t, fy, H, [(-2.0, 1.2, fy, fy + 2.1)])
+    b.box(CONCRETE, x0 - 0.3, H, z0 - 0.3, x1 + 0.3, H + 0.3, z1 + 0.3)   # plochá střecha
+    b.box(DARK_METAL, x0 - 0.35, H + 0.3, z0 - 0.35, x1 + 0.35, H + 0.45, z1 + 0.35)
+    # štít nad vchodem (název nese hra jako popisek ve světě)
+    b.box(dict(name="sign", color=(0.12, 0.28, 0.16), roughness=0.5), -5.5, H - 0.6, z1, 1.5, H + 0.25, z1 + 0.12)
+    # prodejna: pult, regály, vitrína
+    b.box(TIMBER, -4.2, fy, 1.2, -1.0, fy + 1.0, 1.9)
+    b.box(COUNTER, -4.25, fy + 1.0, 1.15, -0.95, fy + 1.05, 1.95)
+    for i in range(3):
+        xr = -6.3 + i * 2.2
+        b.box(TIMBER, xr, fy, z0 + t, xr + 1.6, fy + 2.0, z0 + t + 0.45)
+        for y in (0.5, 1.0, 1.5):
+            b.box(TIMBER, xr, fy + y, z0 + t, xr + 1.6, fy + y + 0.03, z0 + t + 0.45)
+    b.box(CERAMIC, 0.4, fy, z0 + t, 2.6, fy + 2.0, z0 + t + 0.7)
+    b.box(GLASS, 0.5, fy + 0.3, z0 + t + 0.7, 2.5, fy + 1.9, z0 + t + 0.72)
+    # sklad: palety
+    for i in range(3):
+        b.box(TIMBER, 3.6 + i * 1.3, fy, -3.8, 4.8 + i * 1.3, fy + 0.15, -2.6)
+    for lx, lz in ((-4.0, 0.0), (-1.0, -2.5), (5.0, 0.0)):
+        ceiling_lamp(b, lx, lz, H)
+    b.save("shop")
+
+
+def generate():
+    shop()
+    farmhouse()
+    barn()
+    shed()
+    fence()
+    hay_swath()
+
+
+if __name__ == "__main__":
+    generate()

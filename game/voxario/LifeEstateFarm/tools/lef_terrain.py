@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Krajina kolem statku Life Estate Farm (4 x 4 km, 2 m na pixel) – generováno kódem, bez služeb.
+
+  python3 tools/lef_terrain.py      -> Assets/Terrain/farm_height.png (16 bit), farm_splat.png, layout.json
+
+Statek leží v počátku (0, 0) na rovině. Kolem: louka na sečení, pastvina, zoraná pole, polní cesty, silnice
+k výkupně a obchodu, řeka s rovnou nivou a remízky / lesy na mírných kopcích. Rozložení (budovy, louky, cesty,
+stromy) zapíše do layout.json – hra (Assets/Scripts/lef/world.lua) z něj staví svět, takže generátor a hra
+se nerozejdou. Vrstvy splat mapy: R louka, G hlína / bláto, B štěrk, A zoraná pole.
+"""
+from __future__ import annotations
+
+import json
+import math
+import pathlib
+
+import numpy as np
+from PIL import Image
+
+HERE = pathlib.Path(__file__).resolve().parent
+OUT = HERE.parent / "Assets" / "Terrain"
+SIZE = 4096.0          # m
+RES = 2049             # px (2 m)
+BASE = 0.0             # výška statku
+RANGE = 60.0           # rozsah výškové mapy (m): -20 .. +40
+LOW = -20.0
+
+LAYOUT = {
+    "size": SIZE,
+    "base": LOW,
+    "range": RANGE,
+    "water_y": -1.4,
+    "buildings": [
+        {"id": "farmhouse", "model": "Models/farm/farmhouse.glb", "x": 0.0, "z": 0.0, "yaw": 0.0, "r": 9.5, "name": "Statek"},
+        {"id": "barn", "model": "Models/farm/barn.glb", "x": -42.0, "z": -4.0, "yaw": 90.0, "r": 14.0, "name": "Stodola"},
+        {"id": "shed", "model": "Models/farm/shed.glb", "x": 26.0, "z": -14.0, "yaw": 0.0, "r": 5.5, "name": "Kůlna"},
+        {"id": "shop", "model": "Models/farm/shop.glb", "x": 150.0, "z": 92.0, "yaw": 180.0, "r": 10.0,
+         "name": "Výkupna a smíšené zboží"},
+    ],
+    # louky na sečení (obdélníky x0, z0, x1, z1) a pastvina
+    "meadows": [
+        {"id": "louka_1", "name": "Louka za kůlnou", "rect": [34.0, -170.0, 154.0, -40.0]},
+        {"id": "louka_2", "name": "Dolní louka", "rect": [-170.0, -190.0, -70.0, -60.0]},
+    ],
+    "fields": [
+        [190.0, -360.0, 420.0, -60.0],
+        [-420.0, 140.0, -160.0, 380.0],
+        [200.0, 150.0, 460.0, 380.0],
+    ],
+    "road": [[-2040.0, 96.0], [-1200.0, 140.0], [-600.0, 110.0], [-200.0, 86.0], [0.0, 80.0], [300.0, 78.0],
+             [700.0, 40.0], [1200.0, 60.0], [2040.0, 120.0]],
+    "driveway": [[0.0, 7.0], [0.0, 30.0], [2.0, 55.0], [0.0, 80.0]],
+    "tracks": [
+        [[8.0, -8.0], [26.0, -24.0], [40.0, -40.0]],
+        [[-30.0, -10.0], [-60.0, -40.0], [-80.0, -60.0]],
+        [[300.0, 78.0], [300.0, -60.0]],
+    ],
+    "yard": [-62.0, -30.0, 40.0, 24.0],
+    "river": [[-760.0, -2040.0], [-700.0, -1300.0], [-560.0, -700.0], [-640.0, -100.0], [-520.0, 500.0],
+              [-600.0, 1100.0], [-480.0, 2040.0]],
+    "river_width": 22.0,
+    "spawn": {"x": 0.0, "z": 9.5, "yaw": 180.0},
+}
+
+
+def seg_dist(px, pz, pts):
+    """Vzdálenost bodů mřížky od lomené čáry."""
+    d = np.full(px.shape, 1e9, np.float32)
+    for (ax, az), (bx, bz) in zip(pts[:-1], pts[1:]):
+        vx, vz = bx - ax, bz - az
+        L2 = vx * vx + vz * vz
+        t = np.clip(((px - ax) * vx + (pz - az) * vz) / max(L2, 1e-6), 0.0, 1.0)
+        dx, dz = px - (ax + t * vx), pz - (az + t * vz)
+        d = np.minimum(d, np.sqrt(dx * dx + dz * dz))
+    return d
+
+
+def rect_dist(px, pz, r):
+    x0, z0, x1, z1 = r
+    dx = np.maximum(np.maximum(x0 - px, px - x1), 0)
+    dz = np.maximum(np.maximum(z0 - pz, pz - z1), 0)
+    return np.sqrt(dx * dx + dz * dz)
+
+
+def value_noise(px, pz, scale, seed):
+    rng = np.random.default_rng(seed)
+    n = 64
+    grid = rng.random((n + 1, n + 1)).astype(np.float32)
+    u = (px / scale) % n
+    v = (pz / scale) % n
+    i, j = np.floor(u).astype(int), np.floor(v).astype(int)
+    fu, fv = u - i, v - j
+    fu, fv = fu * fu * (3 - 2 * fu), fv * fv * (3 - 2 * fv)
+    a, b = grid[j, i], grid[j, (i + 1) % n]
+    c, d = grid[(j + 1) % n, i], grid[(j + 1) % n, (i + 1) % n]
+    return (a * (1 - fu) + b * fu) * (1 - fv) + (c * (1 - fu) + d * fu) * fv
+
+
+def fbm(px, pz, scale, octaves, seed):
+    s, amp, tot, norm = scale, 1.0, 0.0, 0.0
+    for o in range(octaves):
+        tot = tot + amp * value_noise(px, pz, s, seed + o)
+        norm += amp
+        amp *= 0.5
+        s *= 0.5
+    return tot / norm
+
+
+def smooth(a, b, x):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    c = (np.arange(RES, dtype=np.float32) / (RES - 1) - 0.5) * SIZE
+    px, pz = np.meshgrid(c, c)
+    L = LAYOUT
+    # mírně zvlněná krajina: kopce do ~30 m daleko od statku, u statku a polí rovina
+    hills = (fbm(px + 3000, pz + 1700, 900.0, 5, 11) - 0.45) * 70.0
+    dfarm = np.sqrt(px * px + pz * pz)
+    flat = smooth(260.0, 700.0, dfarm)
+    h = hills * flat + (fbm(px, pz, 160.0, 3, 5) - 0.5) * 1.6 * (0.4 + 0.6 * flat)
+    for r in [m["rect"] for m in L["meadows"]] + L["fields"]:
+        k = smooth(0.0, 60.0, rect_dist(px, pz, r))
+        h = h * k + (fbm(px, pz, 120.0, 2, 9) - 0.5) * 0.8 * (1 - k)
+    # silnice a příjezd: násep v rovině okolí
+    droad = seg_dist(px, pz, L["road"])
+    h = h * smooth(6.0, 40.0, droad) + (h * 0.15) * (1 - smooth(6.0, 40.0, droad))
+    # řeka: koryto 2,5 m pod nivou, niva rovná
+    driver = seg_dist(px, pz, L["river"])
+    w = L["river_width"] / 2
+    valley = smooth(w + 10.0, w + 140.0, driver)
+    h = h * valley
+    bed = -3.2 * (1 - smooth(w * 0.4, w + 4.0, driver))
+    h = h + bed
+    # dvůr přesně rovný (budovy stojí na terénu)
+    dyard = rect_dist(px, pz, L["yard"])
+    h = h * smooth(0.0, 25.0, dyard)
+    for b in L["buildings"]:
+        db = np.sqrt((px - b["x"]) ** 2 + (pz - b["z"]) ** 2)
+        k = smooth(b["r"] + 2.0, b["r"] + 22.0, db)
+        center = h[np.abs(c - b["z"]).argmin(), np.abs(c - b["x"]).argmin()]
+        h = h * k + center * (1 - k)   # stavba na rovince (výška středu)
+    hmap = np.clip((h - LOW) / RANGE, 0, 1)
+    Image.fromarray((hmap * 65535 + 0.5).astype(np.uint16)).save(OUT / "farm_height.png")
+
+    # splat: louka všude, hlína u řeky / na cestách, štěrk dvůr a cesty, pole
+    dtrack = np.full(px.shape, 1e9, np.float32)
+    for t in L["tracks"]:
+        dtrack = np.minimum(dtrack, seg_dist(px, pz, t))
+    ddrive = seg_dist(px, pz, L["driveway"])
+    dfield = np.full(px.shape, 1e9, np.float32)
+    for r in L["fields"]:
+        dfield = np.minimum(dfield, rect_dist(px, pz, r))
+    noise = fbm(px, pz, 14.0, 3, 21)
+    gravel = np.maximum(1 - smooth(1.6, 3.2, ddrive), 1 - smooth(0.0, 4.0 + noise * 6, dyard))
+    gravel = np.maximum(gravel, (1 - smooth(4.0, 7.0, droad)) * 0.6)
+    mud = np.maximum(1 - smooth(1.0, 2.6, dtrack + noise * 1.5), (1 - smooth(w, w + 6.0, driver)))
+    mud = np.maximum(mud, smooth(0.62, 0.8, fbm(px, pz, 60.0, 3, 33)) * 0.5 * smooth(150, 300, dfarm))
+    field = 1 - smooth(0.0, 3.0 + noise * 3, dfield)
+    grass = np.ones_like(px)
+    wsum = np.zeros_like(px)
+    W = [grass * (1 - np.maximum.reduce([gravel, mud, field])), mud * (1 - gravel), gravel, field * (1 - gravel)]
+    for k in W:
+        wsum += k
+    rgba = np.stack([k / np.maximum(wsum, 1e-4) for k in W], -1)
+    # kanály zvlášť (RGBA resize v PIL násobí barvu alfou – vrstvy by se vynulovaly tam, kde nejsou pole)
+    chans = [Image.fromarray((rgba[..., i] * 255 + 0.5).astype(np.uint8), "L").resize((2048, 2048), Image.LANCZOS) for i in range(4)]
+    Image.merge("RGBA", chans).save(OUT / "farm_splat.png")
+
+    # stromy: remízky a lesy na kopcích (mimo dvůr, cesty, pole, louky, řeku), aleje u silnice
+    rng = np.random.default_rng(42)
+    trees = []
+    forest = fbm(px, pz, 260.0, 4, 77)
+
+    def free(x, z):
+        if abs(x) > SIZE / 2 - 40 or abs(z) > SIZE / 2 - 40:
+            return False
+        if math.hypot(x, z) < 120:
+            return False
+        for m in L["meadows"]:
+            r = m["rect"]
+            if r[0] - 8 < x < r[2] + 8 and r[1] - 8 < z < r[3] + 8:
+                return False
+        for r in L["fields"]:
+            if r[0] - 6 < x < r[2] + 6 and r[1] - 6 < z < r[3] + 6:
+                return False
+        return True
+
+    def sample(a, x, z):
+        i = int(round((z / SIZE + 0.5) * (RES - 1)))
+        j = int(round((x / SIZE + 0.5) * (RES - 1)))
+        return a[min(max(i, 0), RES - 1), min(max(j, 0), RES - 1)]
+
+    tries = 0
+    while len(trees) < 9000 and tries < 120000:
+        tries += 1
+        x, z = (rng.random() - 0.5) * SIZE, (rng.random() - 0.5) * SIZE
+        f = sample(forest, x, z)
+        if rng.random() > smooth(0.52, 0.66, f):
+            continue
+        if not free(x, z) or sample(droad, x, z) < 12 or sample(driver, x, z) < w + 6 or sample(dtrack, x, z) < 5:
+            continue
+        kind = ("pine_%d" if sample(h, x, z) > 8 and rng.random() < 0.6 else "tree_%d") % rng.integers(0, 3)
+        trees.append([kind, round(x, 1), round(z, 1), round(float(rng.random() * 360), 0), round(float(0.9 + rng.random() * 0.8), 2)])
+    # alej podél příjezdové cesty a lípy u statku
+    for zz in range(30, 76, 12):
+        for sx in (-5.5, 5.5):
+            trees.append(["tree_%d" % (zz % 3), sx, float(zz), float((zz * 37) % 360), 1.25])
+    trees += [["tree_1", -18.0, 16.0, 40.0, 1.6], ["tree_2", 16.0, 18.0, 200.0, 1.4], ["tree_0", 32.0, 12.0, 120.0, 1.5]]
+    L["trees"] = trees
+    (OUT / "layout.json").write_text(json.dumps(L, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"výšková mapa {RES} px, {len(trees)} stromů, výška {h.min():.1f} .. {h.max():.1f} m")
+
+
+if __name__ == "__main__":
+    main()
