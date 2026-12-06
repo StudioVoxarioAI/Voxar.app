@@ -37,7 +37,7 @@ end
 function M.Draw(s)
     local sw, sh = ui.screen()
     -- vlevo nahoře: den, čas, počasí, místo
-    ui.rect(24, 22, 380, 112, "#0b0f0cb0", 10)
+    ui.rect(24, 22, 480, 112, "#0b0f0cb0", 10)
     ui.font("h1")
     ui.text(42, 30, M.Clock(s.tod), { size = 40, color = TEXT })
     ui.pop_font()

@@ -17,6 +17,7 @@ local hud = require("lef.hud")
 local vehicles = require("lef.vehicles")
 local bank = require("lef.bank")
 local dealer = require("lef.dealer")
+local seasons = require("lef.seasons")
 
 local G = { mode = "menu", money = 250, day = 1, char = nil, menuOpen = false, lastTod = nil, held = nil, heldId = nil }
 _G.lef = G
@@ -45,11 +46,21 @@ dealer.Bind(getMoney, addMoney, log)
 bank.Bind(getMoney, addMoney, log, function() return G.day end)
 vehicles.log = log
 
--- nový herní den: úroky v bance
+-- nový herní den: úroky v bance, slunce podle data (roční období)
 local function newDay(n)
     n = n or 1
+    local oldSeason = seasons.Season(G.day)
     G.day = G.day + n
     bank.NewDay(n)
+    seasons.ApplySun(G.day)
+    local s = seasons.Season(G.day)
+    if s ~= oldSeason then
+        local msg = { Jaro = "Přišlo jaro – tráva se rozrůstá, louky budou za pár dní k sečení.",
+                      ["Léto"] = "Začíná léto – hlavní senoseč, seno za sucha uschne za pár hodin.",
+                      Podzim = "Podzim – tráva roste pomaleji a seno schne déle. Připrav zásoby na zimu.",
+                      Zima = "Zima – tráva neroste, v mrazu padá sníh. Prodávej zásoby ze stodoly." }
+        log(msg[s] or s, "#e9c46a")
+    end
 end
 
 -- ------------------------------------------------------------------ nářadí v ruce
@@ -78,7 +89,7 @@ function G.Save()
     local e = env()
     settings.set(saveKey(), { v = 1, money = G.money, day = G.day, tod = e.time_of_day or 8, x = x, z = z, yaw = player.facing,
         fp = player.cam.fp, inv = inventory.Serialize(), needs = needs.Serialize(), farm = farm.Serialize(),
-        vehicles = vehicles.Serialize(), bank = bank.Serialize() })
+        vehicles = vehicles.Serialize(), bank = bank.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
     if settings.save then settings.save() end
 end
 
@@ -108,6 +119,7 @@ function G.StartGame(char)
         vehicles.Deserialize(data.vehicles)
         bank.Deserialize(data.bank)
         _G.world.environment({ time_of_day = data.tod or 8 })
+        _G.world.weather({ snow_cover = tonumber(data.snow) or 0 })
         if data.fp and not player.cam.fp then player.ToggleView() end
         log("Hra načtena. Vítej zpátky, " .. char.name .. ".", "#e9c46a")
     else
@@ -121,10 +133,11 @@ function G.StartGame(char)
         _G.world.environment({ time_of_day = 7.5 })
         if options.s.fp then player.ToggleView() end
         local city = creator.CityById(char.city)
-        log(string.format("Vítej na statku u města %s, %s. Máš 250 €, kosu, vidle a kolečko v kůlně.", city.name, char.name), "#e9c46a")
+        log(string.format("Vítej na statku u města %s, %s. Máš %s, kosu, vidle a kolečko v kůlně.", city.name, char.name, items.Money(250)), "#e9c46a")
         log("Louka je za kůlnou. Vezmi kosu (1), drž levé tlačítko a seč.", "#cfe3b8")
     end
     spawnShopkeeper()
+    seasons.ApplySun(G.day)
     G.mode = "play"
     G.lastTod = env().time_of_day
     G.heldModel = nil
@@ -163,9 +176,9 @@ local function interaction()
     if near("shop", -2.6, 2.6, 2.2) then return "[E] Obchod a výkup sena", function() shop.open = true end end
     if near("bank", -0.6, 0.9, 2.6) then return "[E] Přepážka banky – úvěr a spoření", function() bank.open = true end end
     if near("dealer", -6.3, 2.2, 2.4) then return "[E] Prodej strojů a servis", function() dealer.open = true end end
-    local tractor = vehicles.Nearest(1.6, "tractor")
+    local tractor = vehicles.Nearest(1.6, "drive")
     if tractor and not (farm.barrow and farm.barrow.held) then
-        return "[E] Nastoupit do traktoru", function()
+        return "[E] Nastoupit: " .. tractor.k.name, function()
             vehicles.Enter(tractor)
             log("W/S plyn a brzda, A/D řízení, mezerník ruční brzda, H zapojit, L žací lišty, V kabina, E vystoupit.", "#cfe3b8")
         end
@@ -228,8 +241,10 @@ local function useItem(dt)
                 swingT = 1.15
                 player.Action("2H_Melee_Attack_Slice", 1.1, 0.75)
                 timer.after(0.45, function()
-                    local kg, onMeadow = farm.Swing()
-                    if not onMeadow and not G.warnedMeadow then
+                    local kg, onMeadow, why = farm.Swing()
+                    if why == "snow" then
+                        if not G.warnedSnow then G.warnedSnow = true; log("Pod sněhem se sekat nedá. Počkej na jaro.", "#cfe3b8") end
+                    elseif not onMeadow and not G.warnedMeadow then
                         G.warnedMeadow = true
                         log("Seno se dělá na loukách (mapa M). Tady jen zkrátíš trávník.", "#cfe3b8")
                     end
@@ -262,15 +277,17 @@ local nextWeather = 0
 local function weatherCycle()
     if G.noWeather or game.time() < nextWeather then return end
     nextWeather = game.time() + 240 + math.random() * 240
-    local r = math.random()
-    if r < 0.55 then _G.world.weather({ rain = 0, storm = 0, wind = 0.2 }); _G.world.environment({ clouds = 0.3 + math.random() * 0.2 })
-    elseif r < 0.8 then _G.world.weather({ rain = 0, storm = 0, wind = 0.45 }); _G.world.environment({ clouds = 0.75 })
-    elseif r < 0.95 then _G.world.weather({ rain = 0.7, storm = 0, wind = 0.45 }); _G.world.environment({ clouds = 0.9 })
-    else _G.world.weather({ rain = 1, storm = 1, wind = 0.85 }); _G.world.environment({ clouds = 1.0 }) end
+    -- počasí podle měsíce; v mrazu místo deště sněží (lef/seasons)
+    local wt, clouds = seasons.PickWeather(G.day, G.temp or 10)
+    G.snowing = (wt.snow or 0) > 0
+    _G.world.weather(wt)
+    _G.world.environment({ clouds = clouds })
 end
 
 local function weatherText(w)
     local rain = w.rain_now or 0
+    if G.snowing then return (w.snow_cover or 0) > 0.3 and "Sněží – leží sníh" or "Sněží" end
+    if (w.snow_cover or 0) > 0.3 then return "Leží sníh" end
     if (w.lightning or 0) > 0 and rain > 0.6 then return "Bouřka" end
     if rain > 0.5 then return "Déšť" elseif rain > 0.1 then return "Mrholení" end
     if (w.wetness or 0) > 0.3 then return "Po dešti – mokrá tráva" end
@@ -298,6 +315,29 @@ local function Selftest()
     _G.world.weather({ rain = 0, snow = 0, storm = 0, wind = 0.25, instant = true })
     timer.sleep(2)
     timer.wait_until(function() return _G.world.loading() == 0 end)
+    -- jen auta: rychlé záběry všech aut a přívěsu před prodejnou (VOXARIO_SELFTEST_ONLY=cars)
+    if only == "cars" then
+        settings.set("lef.save.selftest", nil)
+        G.StartGame({ id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" })
+        G.noLook, G.noHud, G.freeCam = true, true, true
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        G.money = 200000
+        for _, kind in ipairs(dealer.CARS) do dealer.Buy(kind) end
+        timer.sleep(2.0)
+        for _, v in ipairs(vehicles.list) do
+            local fx, fz = math.sin(math.rad(v.yaw)), math.cos(math.rad(v.yaw))
+            local lx, lz = -fz, fx
+            -- tři čtvrtě zepředu (osa jízdy = yaw) a z boku
+            local cx, cz = v.x + fx * 5.5 + lx * 4.0, v.z + fz * 5.5 + lz * 4.0
+            lookFrom(cx, world.Height(cx, cz) + 1.7, cz, v.x, v.y + 0.7, v.z); timer.sleep(1.5); shot("car-" .. v.kind .. "-predek")
+            cx, cz = v.x + lx * 6.5, v.z + lz * 6.5
+            lookFrom(cx, world.Height(cx, cz) + 1.4, cz, v.x, v.y + 0.7, v.z); timer.sleep(1.2); shot("car-" .. v.kind .. "-bok")
+            -- ostatní auta schovat z dalších záběrů nejde (stojí vedle sebe) – ponechat
+        end
+        game.log("SELFTEST auta hotovo")
+        game.quit()
+        return
+    end
     -- 1) hlavní menu s náhledem postavy
     shot("01-menu")
     creator.a = creator.New(); creator.a.name = "Jan Novák"; creator.screen = "create"; creator.ShowPreview(creator.a)
@@ -458,8 +498,47 @@ local function Selftest()
     vehicles.DetachRope(t2)
     vehicles.Exit(true)
     G.wetOverride = nil
+    -- 9) etapa 3: auto (hatchback) s přívěsem na silnici
+    G.money = G.money + 20000
+    dealer.Buy("hatchback"); dealer.Buy("car_trailer")
+    local car, ctr = vehicles.list[#vehicles.list - 1], vehicles.list[#vehicles.list]
+    put(car, 60, 80, 90)
+    put(ctr, 60 - car.k.rear - ctr.k.drawbar, 80, 90)
+    ctr.hay = 400; vehicles.UpdateLoad(ctr)
+    car.hitch, ctr.towedBy = ctr, car
+    vehicles.Enter(car)
+    vehicles.autopilot = function() return { throttle = 0.8, steer = 0, handbrake = false } end
+    vehicles.cam.yaw, vehicles.cam.pitch, vehicles.cam.distance = 225, 12, 8.5
+    timer.sleep(4.0)
+    shot("36-auto-privez")
+    game.log(string.format("SELFTEST auto s přívěsem: %.0f km/h", math.abs(car.v) * 3.6))
+    vehicles.autopilot = function() return { throttle = 0, steer = 0, handbrake = true } end
+    timer.sleep(1.5)
+    vehicles.cam.fp = true; timer.sleep(1.0); shot("37-auto-kabina"); vehicles.cam.fp = false
+    vehicles.autopilot = nil
+    vehicles.Exit(true)
     G.freeCam = true
-    -- 9) záběry bez rozhraní pro katalog StudioVoxario Connect (promo-*.png)
+    -- 10) etapa 3: roční období – slunce podle data, sníh, teplota v HUD
+    local function season(name, day, tod, wt, snow, x, y, z, tx, ty, tz)
+        G.day = day
+        seasons.ApplySun(day)
+        _G.world.environment({ time_of_day = tod })
+        wt.instant, wt.snow_cover, wt.wetness = true, snow, 0
+        _G.world.weather(wt)
+        G.snowing = (wt.snow or 0) > 0
+        view(name, x, y, z, tx, ty, tz, 3.0)
+        game.log(string.format("SELFTEST %s: %s, %s, slunce %.2f", name, seasons.DateText(day),
+            seasons.HudText(day, tod, _G.world.weather()), (env().sun_direction or { 0, 0 })[2] or 0))
+    end
+    season("38-leto-vecer-2030", 10, 20.5, { rain = 0, snow = 0, wind = 0.2 }, 0, 26, 3.0, 30, -2, 3.5, 0)
+    season("39-podzim", 21, 15.0, { rain = 0, snow = 0, wind = 0.5 }, 0, 36, 1.9, -40, 110, 1.0, -120)
+    season("40-zima-snih-statek", 28, 11.5, { rain = 0, snow = 0.7, wind = 0.35 }, 1.0, 26, 3.0, 30, -2, 3.5, 0)
+    season("41-zima-1630-tma", 28, 16.6, { rain = 0, snow = 0, wind = 0.2 }, 1.0, 22, 3.5, 34, 0, 3, 0)
+    _G.world.weather({ rain = 0, snow = 0, instant = true, snow_cover = 0 })
+    G.snowing = false
+    G.day = 1
+    seasons.ApplySun(1)
+    -- 11) záběry bez rozhraní pro katalog StudioVoxario Connect (promo-*.png)
     G.noHud = true
     _G.world.weather({ rain = 0, storm = 0, wind = 0.2, instant = true })
     _G.world.environment({ time_of_day = 18.2, clouds = 0.35 })
@@ -510,7 +589,7 @@ local function machineKeys()
     if input.pressed("H") then
         if t.towing then
             vehicles.DetachRope(t); log("Lano odpojeno.")
-        elseif t.hitch or vehicles.NearHitch(t, "trailer") or vehicles.NearHitch(t, "mower") then
+        elseif t.hitch or vehicles.NearHitch(t) then
             log(vehicles.ToggleHitch(t))
         else
             local o = vehicles.RopeTarget(t)
@@ -524,6 +603,7 @@ local function machineKeys()
             t.mower.lowered = not t.mower.lowered
             if not t.mower.lowered then farm.FlushMachine(t.yaw) end
             log(t.mower.lowered and "Žací lišty spuštěné – jeď pomalu po louce." or "Žací lišty zvednuté.")
+        elseif t.k.car then log("Auto nemá žací stroj.")
         else log("Za traktorem není žací stroj.") end
     end
     if input.pressed("V") then vehicles.cam.fp = not vehicles.cam.fp end
@@ -592,6 +672,12 @@ function on_update(dt)
     end
     if input.lock_mouse then input.lock_mouse(free and not G.noLook) end
     if game.camera_fov then game.camera_fov(player.cam.fp and options.s.fov_fp or options.s.fov) end
+    -- roční období: teplota, růst trávy, schnutí, sníh na loukách
+    G.temp = seasons.Temperature(G.day, tod, w)
+    farm.growFactor = seasons.GrowFactor(G.day, G.temp)
+    farm.dryFactor = seasons.DryFactor(G.temp)
+    farm.snowBlock = (w.snow_cover or 0) > 0.35
+    if G.snowing and G.temp > 2.5 then _G.world.weather({ snow = 0, rain = 0.5 }); G.snowing = false end
     farm.Update(dt, hours, w)
     needs.Update(hours, G.working)
     weatherCycle()
@@ -602,7 +688,6 @@ function on_update(dt)
     G.weather = w
 end
 
-local SEASONS = { "Zima", "Zima", "Jaro", "Jaro", "Jaro", "Léto", "Léto", "Léto", "Podzim", "Podzim", "Podzim", "Zima" }
 
 local function pauseMenu()
     local sw, sh = ui.screen()
@@ -645,8 +730,8 @@ function on_gui()
         status, stuck = vehicles.Status()
         local t = vehicles.driving
         if not overlay() then
-            if (t.sink or 0) > 0.12 then prompt = string.format("Uvízl jsi v blátě – vytáhni stroj druhým traktorem na laně, nebo [T] odtah za %s", items.Money(dealer.TOW_PRICE))
-            elseif vehicles.NearHitch(t, "trailer") or vehicles.NearHitch(t, "mower") then prompt = "[H] Zapojit stroj za traktor"
+            if (t.sink or 0) > 0.12 then prompt = string.format("Uvízl jsi v blátě – vytáhni ho traktorem na laně, nebo [T] odtah za %s", items.Money(dealer.TOW_PRICE))
+            elseif vehicles.NearHitch(t) then prompt = "[H] Zapojit: " .. vehicles.NearHitch(t).k.name
             elseif t.mower and not t.mower.lowered and world.MeadowAt(t.x, t.z) then prompt = "[L] Spustit žací lišty"
             elseif math.abs(t.v) < 0.5 then prompt = "[E] Vystoupit" end
         end
@@ -662,7 +747,7 @@ function on_gui()
         local b = world.buildings[id]
         if b then ui.world_label(b.x, b.y + (id == "bank" and 7.6 or 7.4), b.z, b.def.name, { size = 20, color = "#f1ede2", max_distance = 110 }) end
     end
-    hud.Draw({ money = G.money, day = G.day, tod = e.time_of_day or 12, season = SEASONS[6], weatherText = weatherText(w),
+    hud.Draw({ money = G.money, day = G.day, tod = e.time_of_day or 12, season = seasons.HudText(G.day, e.time_of_day or 12, w), weatherText = weatherText(w),
                needs = needs, place = string.format("Statek u města %s (%s)", city.name, city.country), prompt = prompt,
                fp = player.cam.fp, carry = farm.CarryKg(), barrow = farm.barrow and farm.barrow.held and farm.BarrowLoad() or nil })
     if status then

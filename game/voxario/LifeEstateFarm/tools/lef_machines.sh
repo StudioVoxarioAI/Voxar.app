@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Stroje etapy 2 z Meshy (text-to-3D), bez značek a log: traktor, vlek na seno, žací stroj, lisovaný balík.
+# Stroje a auta z Meshy (text-to-3D), bez značek a log: traktor, vlek na seno, žací stroj (etapa 2),
+# osobní auta, pick-up, dodávka a přívěs za auto (etapa 3).
 # Rozměry a natočení nastaví hra (lef/vehicles.lua – fit podle skutečné délky, osa jízdy z rozměrů modelu).
 #   tools/lef_machines.sh <engine/bin> [jméno…]      (MESHY_API_KEY v prostředí)
 set -euo pipefail
@@ -19,5 +20,14 @@ ONLY=("$@")
 want tractor && gen tractor "Small old two-axle farm tractor from the 1980s, 45 horsepower, faded dark green bodywork and hood, closed cab with glass windows, large rear wheels with deep agricultural tread tyres, small front wheels, exhaust pipe on hood, rear three-point hitch, full vehicle" &
 want trailer && gen trailer "Two-axle farm hay trailer, flat wooden deck with low wooden side boards, red painted steel chassis, drawbar at front, four rubber tyres, full object" &
 want mower && gen mower "Tractor mounted rotary disc mower attachment, orange painted steel cover over cutting discs, 2.4 m wide, three-point hitch frame, full object" &
+wait
+CAR="realistic proportions, clean body without any emblem, plain grille, plain wheel hubs, blank license plates"
+want hatchback && gen hatchback "Modern compact five-door budget hatchback city car, 4.1 m long, tall roofline, short bonnet, black roof rails, black plastic wheel arches, horizontal grille, metallic silver-grey paint, steel wheels, $CAR" &
+want estate && gen estate "Practical five-door estate station wagon family car, 4.6 m long, long flat roof, large rear window, dark blue paint, alloy wheels, $CAR" &
+want suv && gen suv "Compact five-door SUV crossover, 4.3 m long, raised ground clearance, black plastic cladding on wheel arches and bumpers, roof rails, orange-brown metallic paint, $CAR" &
+wait
+want pickup && gen pickup "Double cab pickup truck, 5.3 m long, open cargo bed at rear, high ground clearance, tow ball hitch at rear bumper, white paint, off-road tyres, $CAR" &
+want van && gen van "Medium panel delivery van, 5.0 m long, high roof, sliding side door, no rear side windows, white paint, steel wheels, $CAR" &
+want car_trailer && gen car_trailer "Single axle small car utility box trailer, galvanised steel open box with low drop sides, A-frame drawbar with tow coupling at front, two wheels with mudguards, rear lights, full object" &
 wait
 ls -la "$out"

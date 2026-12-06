@@ -37,7 +37,7 @@ LAYOUT = {
         {"id": "shop", "model": "Models/farm/shop.glb", "x": 150.0, "z": 92.0, "yaw": 180.0, "r": 10.0,
          "name": "Výkupna a smíšené zboží"},
         {"id": "dealer", "model": "Models/farm/dealer.glb", "x": 214.0, "z": 104.0, "yaw": 180.0, "r": 16.0,
-         "name": "Zemědělské stroje – prodej a servis"},
+         "name": "Stroje a auta – prodej a servis"},
         {"id": "bank", "model": "Models/farm/bank.glb", "x": 104.0, "z": 96.0, "yaw": 180.0, "r": 8.5,
          "name": "Venkovská banka"},
     ],

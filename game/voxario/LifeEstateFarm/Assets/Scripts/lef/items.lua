@@ -34,12 +34,21 @@ M.Shop = { "bread", "sausage", "apple", "sandwich", "chips", "water", "cola", "c
 
 function M.Name(id) return (M.Defs[id] or {}).name or id end
 
+-- Peníze se ve hře vedou v eurech; zobrazují se v měně z nastavení (výchozí Kč, kurz pevný).
+M.RATE = { CZK = 25.0, EUR = 1.0 }
+M.currency = "CZK"
+
 function M.Money(v)
-    v = v or 0
+    v = (v or 0) * (M.RATE[M.currency] or 1)
     local neg = v < 0
     local s = string.format("%.2f", math.abs(v))
     local int, frac = s:match("^(%d+)%.(%d+)$")
     int = int:reverse():gsub("(%d%d%d)", "%1 "):reverse():gsub("^ ", "")
+    if M.currency == "CZK" then
+        -- koruny: větší částky bez haléřů, drobné (ceny za kg) s haléři
+        if math.abs(v) >= 100 or frac == "00" then return (neg and "−" or "") .. int .. " Kč" end
+        return (neg and "−" or "") .. int .. "," .. frac .. " Kč"
+    end
     return (neg and "−" or "") .. int .. "," .. frac .. " €"
 end
 

@@ -26,7 +26,8 @@ local function defaults()
     return { preset = "high", shadows = p.shadows, texture = p.texture, view = p.view, detail = p.detail, water = p.water,
              clouds = p.clouds, cull = p.cull, rt = false, upscaler = "off", profile = "quality", scale = 1.0, fps = 0,
              vsync = true, framegen = false, mode = "borderless", res = nil, fov = 70, fov_fp = 80, master = 0.9,
-             music = 0.5, effects = 0.9, sens = 1.0, invert = false, hud = 1.0, fp = false, bloom = 1.0 }
+             music = 0.5, effects = 0.9, sens = 1.0, invert = false, hud = 1.0, fp = false, bloom = 1.0,
+             currency = "CZK", days_per_month = 3 }
 end
 
 function M.Load()
@@ -70,6 +71,10 @@ function M.Apply()
         call(audio.volume, "effects", s.effects)
     end
     if ui.ui_scale then call(ui.ui_scale, s.hud) end
+    local okI, items = pcall(require, "lef.items")
+    if okI and items then items.currency = s.currency or "CZK" end
+    local okS, seasons = pcall(require, "lef.seasons")
+    if okS and seasons then seasons.daysPerMonth = math.floor(s.days_per_month or 3) end
     local ok, player = pcall(require, "lef.player")
     if ok and player then player.sensitivity, player.invertY = s.sens, s.invert end
 end
@@ -208,11 +213,18 @@ function M.Draw()
                     "Myš – rozhlížení · V – první / třetí osoba · Shift + kolečko – vzdálenost kamery\n" ..
                     "1–9 nebo kolečko – akční lišta · levé tlačítko – použít (sekat, nabírat, jíst)\n" ..
                     "E – interakce (kolečko, stodola, obchod, postel, lednice) · I / Tab – inventář\n" ..
-                    "M – mapa okolí · O – nastavení · Esc – menu (uložit, hlavní menu)", TEXT)
+                    "M – mapa okolí · O – nastavení · Esc – menu (uložit, hlavní menu)\n" ..
+                    "Ve stroji a v autě: W/S plyn a brzda · A/D řízení · mezerník ruční brzda · E vystoupit\n" ..
+                    "H zapojit vlek, přívěs nebo lano · L žací lišty · V kamera z kabiny · T odtahová služba", TEXT)
                 ui.end_tab()
             end
-            if ui.tab("Rozhraní") then
+            if ui.tab("Hra a rozhraní") then
                 slider("Velikost rozhraní", "hud", 0.7, 1.6, "%.2f", true)
+                combo("Měna", "currency", { "CZK", "EUR" }, { "Koruna česká (Kč)", "Euro (€)" }, true)
+                ui.text_wrapped("Ceny se jen přepočítají (1 € = 25 Kč), uložené peníze zůstávají stejné.", DIM)
+                ui.spacing()
+                slider("Herních dní v měsíci (délka ročních období)", "days_per_month", 1, 10, "%.0f", true)
+                ui.text_wrapped("Rok má 12 měsíců. Při 3 dnech je celý rok 36 herních dní (asi 29 hodin hraní).", DIM)
                 ui.end_tab()
             end
             ui.end_tabs()

@@ -1,11 +1,13 @@
--- Stroje (etapa 2): traktor bez značky, vlek na seno, žací stroj. Jízda je vlastní fyzika ve skriptu:
+-- Stroje a auta (etapa 2 a 3): traktor bez značky, vlek na seno, žací stroj, osobní auta, pick-up, dodávka
+-- a přívěs za auto. Jízda je vlastní fyzika ve skriptu:
 --   * přilnavost podle povrchu pod koly (silnice, štěrk, louka, pole, hlína) a mokra po dešti
 --   * valivý odpor, svah, bláto: na mokrém poli a v hlíně kola prokluzují a stroj se zahrabává (až uvízne)
 --   * natočení podle terénu pod nápravami, náraz do budov a stromů (paprsek před čelem)
 --   * vlek na závěsu (skutečná kinematika přívěsu), žací stroj vzadu (sečení pruhem 2,4 m)
 --   * tažné lano: traktor vytáhne uvízlý stroj, odtahová služba za peníze
 -- Ovládání ve stroji: W/S plyn a brzda (couvání), A/D řízení, mezerník ruční brzda, E vystoupit,
--- L zvednout / spustit žací stroj, H připojit / odpojit vlek nebo lano, V kamera z kabiny.
+-- L zvednout / spustit žací stroj, H připojit / odpojit vlek, přívěs nebo lano, V kamera z kabiny.
+-- Auta mají menší přilnavost mimo zpevněné cesty (offroad < 1): na mokré louce a v blátě uvíznou dřív než traktor.
 local world = require("lef.world")
 local player = require("lef.player")
 local farm = require("lef.farm")
@@ -17,11 +19,35 @@ local G_ACC = 9.81
 
 -- druhy strojů: model míří přední částí na −X (yawFix = +90), fit = skutečná výška v m
 M.Kinds = {
-    tractor = { name = "Traktor 45 k", model = "Models/machines/tractor.glb", fit = 2.7, yawFix = 90, length = 3.8, width = 1.85,
-                wheelbase = 2.25, rear = 1.55, front = 1.9, seat = { 0.35, 1.55 }, maxSpeed = 10.5, reverse = 3.5, accel = 3.2,
-                brake = 5.5, power = 1.0, mass = 2600, drive = true, price = 7900 },
+    tractor = { name = "Traktor 45 k", short = "traktoru", model = "Models/machines/tractor.glb", fit = 2.7, yawFix = 90,
+                length = 3.8, width = 1.85, wheelbase = 2.25, rear = 1.55, front = 1.9, seat = { 0.35, 1.55 }, maxSpeed = 10.5,
+                reverse = 3.5, accel = 3.2, brake = 5.5, power = 1.0, mass = 2600, drive = true, offroad = 1.0, price = 7900,
+                tows = { trailer = true, mower = true, car_trailer = true } },
     trailer = { name = "Vlek na seno", model = "Models/machines/trailer.glb", fit = 1.71, yawFix = 90, length = 6.0, width = 1.85,
-                drawbar = 4.1, mass = 1400, cap = 1500, price = 2200 },
+                drawbar = 4.1, mass = 1400, cap = 1500, price = 2200, fillY = 1.12, fillScale = { 1.4, 1.6 } },
+    -- osobní a užitková auta (bez značek); hatchback tvarem odpovídá levnému městskému autu (typ Sandero)
+    hatchback = { eye = 1.22, name = "Městský hatchback", short = "auta", model = "Models/machines/hatchback.glb", fit = 1.96, yawFix = 90,
+                  length = 4.1, width = 1.75, wheelbase = 2.6, rear = 2.15, front = 2.0, seat = { -0.1, 1.0 }, maxSpeed = 41,
+                  reverse = 6, accel = 3.4, brake = 8.0, power = 1.0, mass = 1150, drive = true, offroad = 0.45, car = true,
+                  price = 13900, tows = { car_trailer = true } },
+    estate = { eye = 1.18, name = "Rodinné kombi", short = "auta", model = "Models/machines/estate.glb", fit = 1.55, yawFix = 90, length = 4.6,
+               width = 1.8, wheelbase = 2.7, rear = 2.4, front = 2.2, seat = { -0.1, 1.0 }, maxSpeed = 44, reverse = 6, accel = 3.3,
+               brake = 8.0, power = 1.0, mass = 1350, drive = true, offroad = 0.4, car = true, price = 18500,
+               tows = { car_trailer = true } },
+    suv = { eye = 1.38, name = "Kompaktní SUV 4x4", short = "auta", model = "Models/machines/suv.glb", fit = 1.79, yawFix = 90, length = 4.3,
+            width = 1.82, wheelbase = 2.67, rear = 2.25, front = 2.05, seat = { -0.1, 1.1 }, maxSpeed = 46, reverse = 6, accel = 3.6,
+            brake = 8.0, power = 1.0, mass = 1450, drive = true, offroad = 0.7, car = true, price = 21900,
+            tows = { car_trailer = true } },
+    pickup = { eye = 1.5, name = "Pick-up 4x4 s dvojkabinou", short = "pick-upu", model = "Models/machines/pickup.glb", fit = 1.9, yawFix = 90,
+               length = 5.3, width = 1.86, wheelbase = 3.1, rear = 2.75, front = 2.55, seat = { 0.3, 1.2 }, maxSpeed = 47,
+               reverse = 6, accel = 3.4, brake = 7.5, power = 1.0, mass = 2100, drive = true, offroad = 0.8, car = true,
+               price = 32900, cap = 900, fillY = 1.0, fillOff = -1.6, fillScale = { 0.9, 1.0 },
+               tows = { car_trailer = true, trailer = true } },
+    van = { eye = 1.75, name = "Dodávka", short = "dodávky", model = "Models/machines/van.glb", fit = 2.26, yawFix = 90, length = 5.0, width = 1.95,
+            wheelbase = 3.0, rear = 2.55, front = 2.45, seat = { 1.3, 1.25 }, maxSpeed = 40, reverse = 5.5, accel = 2.9, brake = 7.5,
+            power = 1.0, mass = 2000, drive = true, offroad = 0.35, car = true, price = 27900, tows = { car_trailer = true } },
+    car_trailer = { name = "Přívěs za auto", model = "Models/machines/car_trailer.glb", fit = 0.98, yawFix = 90, length = 3.4,
+                    width = 1.5, drawbar = 2.6, mass = 300, cap = 750, price = 1100, fillY = 0.55, fillScale = { 0.85, 1.4 } },
     mower = { name = "Diskový žací stroj 2,4 m", model = "Models/machines/mower.glb", fit = 0.96, yawFix = 0, width = 2.4,
               mass = 450, price = 3400 },
 }
@@ -50,7 +76,7 @@ function M.Spawn(kind, x, z, yaw, data)
     if data then for key, val in pairs(data) do v[key] = val end end
     v.id = _G.world.spawn(k.model, x, v.y, z, { fit = k.fit, yaw = v.yaw + k.yawFix, name = k.name, collider = "box" })
     M.list[#M.list + 1] = v
-    if kind == "trailer" then M.UpdateLoad(v) end
+    if k.cap then M.UpdateLoad(v) end
     M.Place(v)
     return v
 end
@@ -107,7 +133,8 @@ function M.UpdateLoad(v)
     end
     if v.fill then
         local f = min(1, kg / v.k.cap)
-        entity.set_scale(v.fill, 1.4, 0.6 + f * 3.2, 1.6)
+        local sc = v.k.fillScale or { 1.4, 1.6 }
+        entity.set_scale(v.fill, sc[1], 0.6 + f * 3.2 * (sc[2] / 1.6), sc[2])
         local d = (v.hay or 0) / max(kg, 1)
         entity.material_color(v.fill, "*", { 0.42 + 0.4 * d, 0.56 + 0.16 * d, 0.2 + 0.22 * d })
     end
@@ -117,22 +144,30 @@ end
 farm.Containers = function(x, z, r)
     local best, bd
     for _, v in ipairs(M.list) do
-        if v.kind == "trailer" then
+        if v.k.cap and M.driving ~= v then
             local dx, dz = v.x - x, v.z - z
             local d = dx * dx + dz * dz
             if d < (r + 2.5) ^ 2 and (not bd or d < bd) then best, bd = v, d end
         end
     end
     if best then
-        return { box = best, cap = best.k.cap, name = "vleku", Changed = function() M.UpdateLoad(best) end }
+        return { box = best, cap = best.k.cap, name = best.k.drive and "korby" or (best.kind == "trailer" and "vleku" or "přívěsu"),
+                 Changed = function() M.UpdateLoad(best) end }
     end
 end
 
 -- ------------------------------------------------------------------ povrch a terén
-function M.Surface(x, z, wet)
-    local s = SURF[world.GroundType(x, z)] or SURF.g
+-- offroad: 1 = traktor, menší = auto (silniční pneumatiky, malá světlost) – mimo zpevněné cesty horší
+function M.Surface(x, z, wet, offroad)
+    local ch = world.GroundType(x, z)
+    local s = SURF[ch] or SURF.g
     local grip = s.grip * (1 - s.wetGrip * wet)
     local roll = s.roll + s.wetRoll * wet
+    offroad = offroad or 1
+    if offroad < 1 and ch ~= "r" and ch ~= "s" then
+        grip = grip * (0.7 + 0.3 * offroad)
+        roll = roll * (1 + (1 - offroad) * 0.8)
+    end
     return grip, roll, s
 end
 
@@ -165,7 +200,8 @@ function M.Place(v)
     end
     if v.fill then
         local fx, fz = fwd(v.yaw)
-        entity.set_position(v.fill, v.x + fx * 0.6, v.y + 1.12, v.z + fz * 0.6)
+        local off = v.k.fillOff or 0.6
+        entity.set_position(v.fill, v.x + fx * off, v.y + (v.k.fillY or 1.12), v.z + fz * off)
         entity.set_rotation(v.fill, 0, v.yaw + 90, 0)
     end
 end
@@ -175,7 +211,7 @@ function M.Nearest(r, kindFilter)
     local px, _, pz = player.Pos()
     local best, bd
     for _, v in ipairs(M.list) do
-        if not kindFilter or v.kind == kindFilter then
+        if not kindFilter or v.kind == kindFilter or (kindFilter == "drive" and v.k.drive) then
             local dx, dz = v.x - px, v.z - pz
             local d = sqrt(dx * dx + dz * dz)
             if d < (r or 3.5) + (v.k.length or 2) * 0.4 and (not bd or d < bd) then best, bd = v, d end
@@ -189,7 +225,9 @@ function M.Enter(v)
     v.v = v.v or 0
     M.cam.yaw = v.yaw
     M.cam.x = nil
-    if player.view then
+    if player.view and v.k.car then
+        entity.set_visible(player.view, false)   -- v autě řidič schovaný za střechou (kamera z kabiny = pohled řidiče)
+    elseif player.view then
         entity.set_visible(player.view, true)
         anim.play(player.view, "Sit_Chair_Idle", 0.2, true)
         player.anim = "Sit_Chair_Idle"
@@ -213,7 +251,7 @@ function M.Exit(silent)
     if player.view then entity.set_visible(player.view, not player.cam.fp) end
     player.anim = nil
     player.Play("Idle")
-    if not silent and M.log then M.log("Vystoupil jsi z traktoru.") end
+    if not silent and M.log then M.log("Vystoupil jsi z " .. (v.k.short or "stroje") .. ".") end
 end
 
 -- ------------------------------------------------------------------ zapojení: vlek, žací stroj, lano
@@ -222,15 +260,16 @@ local function hitchPoint(v)
     return v.x - fx * v.k.rear, v.z - fz * v.k.rear
 end
 
--- nejbližší stroj u zadního závěsu traktoru
+-- nejbližší stroj u zadního závěsu (kind = jeden druh, nebo nic = cokoli, co tažné vozidlo smí táhnout)
 function M.NearHitch(t, kind)
     local hx, hz = hitchPoint(t)
     local best, bd
+    local tows = t.k.tows or {}
     for _, v in ipairs(M.list) do
-        if v ~= t and v.kind == kind and not v.towedBy then
+        if v ~= t and (kind and v.kind == kind or (not kind and tows[v.kind])) and not v.towedBy and not v.k.drive then
             local fx, fz = fwd(v.yaw)
             local ax, az
-            if kind == "trailer" then ax, az = v.x + fx * v.k.drawbar, v.z + fz * v.k.drawbar
+            if v.k.drawbar then ax, az = v.x + fx * v.k.drawbar, v.z + fz * v.k.drawbar
             else ax, az = v.x, v.z end
             local dx, dz = ax - hx, az - hz
             local d = dx * dx + dz * dz
@@ -247,8 +286,11 @@ function M.ToggleHitch(t)
         if t.mower == h then farm.FlushMachine(t.yaw); t.mower = nil end
         return "Odpojeno: " .. h.k.name
     end
-    local tr = M.NearHitch(t, "trailer") or M.NearHitch(t, "mower")
-    if not tr then return "Za traktorem není nic k zapojení (couvni závěsem k ojí vleku nebo k žacímu stroji)." end
+    local tr = M.NearHitch(t)
+    if not tr then
+        return t.k.car and "Za autem není přívěs (couvni tažným zařízením k oji přívěsu)."
+            or "Za traktorem není nic k zapojení (couvni závěsem k ojí vleku nebo k žacímu stroji)."
+    end
     t.hitch, tr.towedBy = tr, t
     if tr.kind == "mower" then t.mower = tr; tr.lowered = false end
     return "Zapojeno: " .. tr.k.name .. (tr.kind == "mower" and " – L spustí žací lišty" or "")
@@ -356,7 +398,7 @@ end
 -- jeden krok jízdy traktoru; input = {throttle -1..1, steer -1..1, handbrake}
 function M.Step(v, dt, inp, wet)
     local k = v.k
-    local grip, roll, surf = M.Surface(v.x, v.z, wet)
+    local grip, roll, surf = M.Surface(v.x, v.z, wet, k.offroad)
     -- tažená hmota (vlek s nákladem, lano s uvízlým strojem)
     local mass = k.mass
     if v.hitch then mass = mass + v.hitch.k.mass + M.Load(v.hitch) end
@@ -405,7 +447,7 @@ function M.Step(v, dt, inp, wet)
     if v.v ~= 0 and nv * v.v < 0 and abs(want) < 0.01 then nv = 0 end
     nv = max(-k.reverse, min(vmax, nv))
     -- zahrabávání: prokluz na měkkém mokrém povrchu kola zaboří, jízda bez prokluzu je zase vytáhne
-    local soft = (surf.soft or 0) * wet
+    local soft = (surf.soft or 0) * wet * (2 - (k.offroad or 1))
     if spin > 0.05 and soft > 0.15 then
         v.sink = min(0.35, (v.sink or 0) + dt * 0.05 * spin * soft)
     elseif abs(nv) > 1.0 then
@@ -465,7 +507,7 @@ function M.UpdateCamera(dt, look)
     local fx, fz = fwd(v.yaw)
     if c.fp then
         local s = v.k.seat
-        local ex, ey, ez = v.x + fx * s[1], v.y + 2.25, v.z + fz * s[1]
+        local ex, ey, ez = v.x + fx * s[1], v.y + (v.k.eye or 2.25), v.z + fz * s[1]
         local cp, sp = cos(rad(c.pitch)), sin(rad(c.pitch))
         local yaw = c.yaw
         entity.set_position(camId, ex, ey, ez)
@@ -534,9 +576,11 @@ function M.Status()
     if (v.spin or 0) > 0.1 then s[#s + 1] = "kola prokluzují" end
     if (v.sink or 0) > 0.05 then s[#s + 1] = string.format("zabořeno %.0f cm", v.sink * 100) end
     if v.hitch then
-        if v.hitch.kind == "trailer" then s[#s + 1] = string.format("vlek %.0f / %d kg", M.Load(v.hitch), v.hitch.k.cap)
+        if v.hitch.k.cap then s[#s + 1] = string.format("%s %.0f / %d kg", v.hitch.kind == "trailer" and "vlek" or "přívěs",
+            M.Load(v.hitch), v.hitch.k.cap)
         else s[#s + 1] = v.hitch.lowered and "žací stroj seče" or "žací stroj zvednutý" end
     end
+    if v.k.cap and M.Load(v) > 1 then s[#s + 1] = string.format("korba %.0f / %d kg", M.Load(v), v.k.cap) end
     if v.towing then s[#s + 1] = "táhne na laně: " .. v.towing.k.name end
     return table.concat(s, " · "), v.stuck
 end

@@ -1,4 +1,5 @@
--- Prodejna a servis zemědělských strojů (etapa 2): nákup strojů bez značek, výkup ojetých (60 % ceny),
+-- Prodejna a servis zemědělských strojů (etapa 2) a autosalon (etapa 3): nákup strojů a aut bez značek,
+-- přívěsy, výkup ojetých (60 % ceny),
 -- tažné lano a odtahová služba pro stroj uvízlý v blátě. Nové stroje stojí na betonové ploše před halou.
 local items = require("lef.items")
 local inventory = require("lef.inventory")
@@ -9,11 +10,19 @@ local ACCENT, TEXT, DIM = "#e9c46a", "#f1ede2", "#a9b3a3"
 M.SELL_BACK = 0.6
 M.TOW_PRICE = 140
 M.ORDER = { "tractor", "trailer", "mower" }
+M.CARS = { "hatchback", "estate", "suv", "pickup", "van", "car_trailer" }
 M.INFO = {
     tractor = "Kolový traktor 45 k s kabinou. Tahá vlek a žací stroj, na laně vytáhne uvízlý stroj. Na mokrém poli a v hlíně " ..
               "prokluzuje – jezdi po cestách, nebo počkej, až půda vyschne.",
     trailer = "Dvounápravový vlek na seno, nosnost 1 500 kg. Nakládá se vidlemi z řádků, vykládá ve stodole nebo prodává ve výkupně.",
     mower = "Nesený diskový žací stroj, záběr 2,4 m. Zapoj ho za traktor (H), spusť (L) a jeď pomalu po louce.",
+    hatchback = "Levné a praktické městské auto s vysokou střechou, 5 dveří, tažné zařízení. Po silnici rychlé, " ..
+                "mimo cestu jen opatrně – na mokré louce uvízne.",
+    estate = "Prostorné rodinné kombi s velkým kufrem a tažným zařízením. Nejpohodlnější na dlouhé cesty do města.",
+    suv = "Kompaktní SUV s pohonem všech kol a vyšší světlostí. Zvládne polní cesty i suchou louku.",
+    pickup = "Pick-up 4x4 s dvojkabinou a korbou na 900 kg sena. Utáhne i vlek na seno za traktor.",
+    van = "Dodávka s vysokou střechou a velkým nákladovým prostorem. Jen na silnice a zpevněné cesty.",
+    car_trailer = "Jednonápravový přívěs za auto, nosnost 750 kg. Zapoj ho (H) couvnutím tažným zařízením k oji.",
 }
 
 function M.Bind(getMoney, addMoney, log) M.getMoney, M.addMoney, M.log = getMoney, addMoney, log end
@@ -44,7 +53,7 @@ function M.Buy(kind)
 end
 
 function M.Sell(v)
-    if vehicles.driving == v then M.log("Nejdřív z traktoru vystup."); return end
+    if vehicles.driving == v then M.log("Nejdřív vystup."); return end
     if v.towedBy then v.towedBy.hitch = nil; if v.towedBy.mower == v then v.towedBy.mower = nil end end
     if v.hitch then v.hitch.towedBy = nil end
     if v.towing then vehicles.DetachRope(v) end
@@ -87,7 +96,7 @@ function M.Draw()
     ui.rect(x, y, w, h, "#0f1411f4", 12)
     ui.window("Stroje##lef", x + 18, y + 14, w - 36, h - 28, { title = false, move = false, resize = false, background = false,
         font = "body", font_size = 24 }, function()
-        ui.font("h1"); ui.label("Zemědělské stroje – prodej a servis", ACCENT); ui.pop_font()
+        ui.font("h1"); ui.label("Stroje a auta – prodej a servis", ACCENT); ui.pop_font()
         ui.label("Peníze: " .. items.Money(M.getMoney()), TEXT)
         if ui.begin_tabs("##dealer") then
             if ui.tab("Nové stroje") then
@@ -111,7 +120,20 @@ function M.Draw()
                 end
                 ui.end_tab()
             end
-            if ui.tab("Výkup strojů") then
+            if ui.tab("Auta a přívěsy") then
+                if ui.begin_list("##cars", -1, 470) then
+                    for _, kind in ipairs(M.CARS) do
+                        local k = vehicles.Kinds[kind]
+                        ui.label(k.name, TEXT); ui.same_line(); ui.label("  " .. items.Money(k.price), ACCENT)
+                        ui.text_wrapped(M.INFO[kind], DIM)
+                        if ui.button("Koupit##" .. kind, 180, 40) then M.Buy(kind) end
+                        ui.separator()
+                    end
+                    ui.end_list()
+                end
+                ui.end_tab()
+            end
+            if ui.tab("Výkup") then
                 ui.text_wrapped(string.format("Ojeté stroje vykoupíme za %d %% ceny. Stroj nemusí stát u prodejny.", M.SELL_BACK * 100), DIM)
                 if ui.begin_list("##own", -1, 440) then
                     if #vehicles.list == 0 then ui.label("Nemáš žádné stroje.", DIM) end

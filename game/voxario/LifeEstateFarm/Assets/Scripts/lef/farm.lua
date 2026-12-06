@@ -104,6 +104,7 @@ function M.Swing()
     local fx, fz = sin(rad(player.facing)), cos(rad(player.facing))
     local cx, cz = px + fx * 1.1, pz + fz * 1.1
     local m = world.MeadowAt(cx, cz)
+    if M.snowBlock then return 0, m ~= nil, "snow" end
     if not m then
         -- mimo louku jen zkrátí trávu (okrasný trávník), výnos žádný
         if world.grass then _G.world.grass_cut(world.grass, cx, cz, 1.2, 0.2) end
@@ -139,6 +140,7 @@ end
 -- a každých ~30 kg padá řádek do středu záběru (jako za diskovou sekačkou)
 M.machinePending = { kg = 0, x = 0, z = 0, n = 0 }
 function M.MowStrip(cx, cz, fx, fz, width, yaw)
+    if M.snowBlock then return 0 end
     local m = world.MeadowAt(cx, cz)
     local lx, lz = -fz, fx
     local got = 0
@@ -348,14 +350,14 @@ function M.Advance(hours, weather)
         else
             -- nejdřív oschne povrch (mokro), pak se suší tráva; v noci (gameHours se počítá i tak) pomaleji
             if (s.wet or 0) > 0 then s.wet = max(0, s.wet - hours * 0.5 * (1 - wetness * 0.6))
-            else s.dry = min(1, s.dry + hours * 0.25 * (1 - wetness * 0.7)) end
+            else s.dry = min(1, s.dry + hours * 0.25 * (M.dryFactor or 1) * (1 - wetness * 0.7)) end
         end
         M.ColorSwath(s)
     end
-    -- dorůstání trávy: plná výška asi za 20 herních hodin
+    -- dorůstání trávy: v květnu plná výška asi za 16 herních hodin, v zimě neroste (lef/seasons)
     for _, m in ipairs(world.Layout.meadows) do
         for k, g in pairs(m.growth) do
-            local ng = min(1, g + hours * 0.045)
+            local ng = min(1, g + hours * 0.045 * (M.growFactor or 1))
             if level(ng) ~= level(g) then
                 local i, j = k % m.nx, floor(k / m.nx)
                 applyCell(m.rect[1] + (i + 0.5) * CELL, m.rect[2] + (j + 0.5) * CELL, ng)

@@ -176,8 +176,8 @@ function M.Draw()
         local ci, cch = ui.combo("##city", cur, names)
         if cch then a.city = M.Cities[ci].id end
         local city = M.CityById(a.city)
-        ui.text_wrapped(string.format("Statek leží %d km %s od města %s. Začínáš s 250 €, kosou, vidlemi a kolečkem.",
-            city.km, city.dir, city.name), TEXT)
+        ui.text_wrapped(string.format("Statek leží %d km %s od města %s. Začínáš s %s, kosou, vidlemi a kolečkem.",
+            city.km, city.dir, city.name, require("lef.items").Money(250)), TEXT)
         ui.spacing()
         if M.msg then ui.label(M.msg, "#ff9a80") end
         if ui.button("Uložit a hrát", 240, 50) then
