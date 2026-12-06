@@ -1,0 +1,859 @@
+-- Life Estate Farm – fotorealistický simulátor venkovského života (Voxario Studio Engine ≥ 1.42).
+-- Etapa 1: hlavní menu, tvorba a ukládání postav, statek s interiérem, louka, sečení kosou, schnutí sena,
+-- vidle, kolečko, stodola, výkupna s obchodem, hlad / žízeň / energie, akční lišta s inventářem,
+-- kamera z první i třetí osoby, plné nastavení grafiky (DLSS / FSR / RT), zvuku a ovládání.
+-- Etapa 2: stroje bez značek (traktor, vlek, žací stroj) s vlastní fyzikou jízdy, bláto a uvíznutí, tažné lano
+-- a odtahová služba, prodejna strojů a venkovská banka (úvěr, spoření, výpis).
+local world = require("lef.world")
+local player = require("lef.player")
+local farm = require("lef.farm")
+local items = require("lef.items")
+local inventory = require("lef.inventory")
+local needs = require("lef.needs")
+local options = require("lef.options")
+local creator = require("lef.creator")
+local shop = require("lef.shop")
+local hud = require("lef.hud")
+local vehicles = require("lef.vehicles")
+local bank = require("lef.bank")
+local dealer = require("lef.dealer")
+local seasons = require("lef.seasons")
+local animals = require("lef.animals")
+
+local G = { mode = "menu", money = 250, day = 1, char = nil, menuOpen = false, lastTod = nil, held = nil, heldId = nil }
+_G.lef = G
+local DAY_MINUTES = 48          -- reálné minuty na herní den
+local deg, atan, sqrt, sin, cos, rad = math.deg, math.atan, math.sqrt, math.sin, math.cos, math.rad
+
+local function log(text, color) hud.Note(text, color) end
+farm.Log = log
+
+local function lookFrom(x, y, z, tx, ty, tz)
+    local cam = G.camera or entity.find("Camera")
+    G.camera = cam
+    local dx, dy, dz = tx - x, ty - y, tz - z
+    entity.set_position(cam, x, y, z)
+    entity.set_rotation(cam, deg(atan(dy, sqrt(dx * dx + dz * dz))), deg(atan(-dx, -dz)), 0)
+end
+G.LookFrom = lookFrom
+
+local function env() return _G.world.environment() or {} end
+
+-- ------------------------------------------------------------------ peníze
+local function getMoney() return G.money end
+local function addMoney(v) G.money = math.max(0, G.money + v) end
+shop.Bind(getMoney, addMoney, log)
+dealer.Bind(getMoney, addMoney, log)
+bank.Bind(getMoney, addMoney, log, function() return G.day end)
+animals.Bind(getMoney, addMoney, log)
+vehicles.log = log
+
+-- nový herní den: úroky v bance, slunce podle data (roční období)
+local function newDay(n)
+    n = n or 1
+    local oldSeason = seasons.Season(G.day)
+    G.day = G.day + n
+    bank.NewDay(n)
+    for d = G.day - n + 1, G.day do animals.NewDay(d) end
+    seasons.ApplySun(G.day)
+    local s = seasons.Season(G.day)
+    if s ~= oldSeason then
+        local msg = { Jaro = "Přišlo jaro – tráva se rozrůstá, louky budou za pár dní k sečení.",
+                      ["Léto"] = "Začíná léto – hlavní senoseč, seno za sucha uschne za pár hodin.",
+                      Podzim = "Podzim – tráva roste pomaleji a seno schne déle. Připrav zásoby na zimu.",
+                      Zima = "Zima – tráva neroste, v mrazu padá sníh. Prodávej zásoby ze stodoly." }
+        log(msg[s] or s, "#e9c46a")
+    end
+end
+
+-- ------------------------------------------------------------------ nářadí v ruce
+local function updateHeld()
+    local id = inventory.Selected()
+    local d = id and items.Defs[id]
+    local want = d and d.model or nil
+    if want == G.heldModel then return end
+    if G.held then entity.destroy(G.held); G.held = nil end
+    G.heldModel = want
+    if want and player.view then
+        G.held = _G.world.spawn(want, 0, 0, 0, { fit = d.fit, name = d.name })
+        entity.attach(G.held, player.view, "handslot.r")
+        entity.set_position(G.held, 0, 0, 0)
+        -- násada podél předloktí, kov nahoře před tělem
+        entity.set_rotation(G.held, 0, 90, 75)
+    end
+end
+
+-- ------------------------------------------------------------------ ukládání
+local function saveKey() return "lef.save." .. (G.char and G.char.id or "test") end
+
+function G.Save()
+    if not G.char or G.mode ~= "play" then return end
+    local x, _, z = player.Pos()
+    local e = env()
+    settings.set(saveKey(), { v = 1, money = G.money, day = G.day, tod = e.time_of_day or 8, x = x, z = z, yaw = player.facing,
+        fp = player.cam.fp, inv = inventory.Serialize(), needs = needs.Serialize(), farm = farm.Serialize(),
+        vehicles = vehicles.Serialize(), bank = bank.Serialize(), animals = animals.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
+    if settings.save then settings.save() end
+end
+
+local function shedSpot()
+    local x, z = world.ToWorld("shed", -1.6, 0.8)
+    return x, z
+end
+
+local function spawnShopkeeper()
+    if G.keeper then entity.destroy(G.keeper) end
+    local x, z, b = world.ToWorld("shop", -2.6, 0.55)
+    G.keeper = _G.world.spawn("Models/people/woman_casual.glb", x, b.y + 0.15, z, { fit = 1.66, yaw = b.yaw, name = "Prodavačka Marta" })
+    anim.play(G.keeper, "Idle", 0, true)
+end
+
+function G.StartGame(char)
+    G.char = char
+    creator.HidePreview()
+    local data = settings.get(saveKey())
+    local L = world.Layout
+    if type(data) == "table" and data.v then
+        G.money, G.day = tonumber(data.money) or 250, tonumber(data.day) or 1
+        player.Create(char, data.x or L.spawn.x, data.z or L.spawn.z, data.yaw or L.spawn.yaw)
+        inventory.Deserialize(data.inv)
+        needs.Deserialize(data.needs)
+        farm.Deserialize(data.farm, shedSpot())
+        vehicles.Deserialize(data.vehicles)
+        bank.Deserialize(data.bank)
+        animals.Deserialize(data.animals, data.x or L.spawn.x, data.z or L.spawn.z)
+        _G.world.environment({ time_of_day = data.tod or 8 })
+        _G.world.weather({ snow_cover = tonumber(data.snow) or 0 })
+        if data.fp and not player.cam.fp then player.ToggleView() end
+        log("Hra načtena. Vítej zpátky, " .. char.name .. ".", "#e9c46a")
+    else
+        G.money, G.day = 250, 1
+        player.Create(char, L.spawn.x, L.spawn.z, L.spawn.yaw)
+        inventory.Reset({ { "scythe", 1 }, { "pitchfork", 1 }, { "bread", 2 }, { "water", 2 } })
+        needs.Reset()
+        farm.Deserialize(nil, shedSpot())
+        vehicles.ClearAll()
+        bank.Reset()
+        animals.NewGame(L.spawn.x, L.spawn.z)
+        _G.world.environment({ time_of_day = 7.5 })
+        if options.s.fp then player.ToggleView() end
+        local city = creator.CityById(char.city)
+        log(string.format("Vítej na statku u města %s, %s. Máš %s, kosu, vidle a kolečko v kůlně.", city.name, char.name, items.Money(250)), "#e9c46a")
+        log("Louka je za kůlnou. Vezmi kosu (1), drž levé tlačítko a seč.", "#cfe3b8")
+    end
+    spawnShopkeeper()
+    seasons.ApplySun(G.day)
+    G.mode = "play"
+    G.lastTod = env().time_of_day
+    G.heldModel = nil
+    updateHeld()
+end
+
+function G.ToMenu()
+    G.Save()
+    vehicles.ClearAll()
+    animals.ClearAll()
+    bank.open, dealer.open = false, false
+    farm.ClearAll()
+    player.Destroy()
+    if G.held then entity.destroy(G.held); G.held = nil end
+    if G.keeper then entity.destroy(G.keeper); G.keeper = nil end
+    G.mode = "menu"
+    G.menuOpen = false
+    creator.screen = "main"
+    creator.LoadList()
+    creator.ShowPreview(creator.New())
+end
+
+-- ------------------------------------------------------------------ interakce [E]
+local function near(id, lx, lz, r, minY, maxY)
+    local x, y, z = player.Pos()
+    local ax, az, b = world.ToWorld(id, lx, lz)
+    local dx, dz = ax - x, az - z
+    if dx * dx + dz * dz > r * r then return false end
+    local fy = (player.viewY or y) - b.y
+    if minY and fy < minY then return false end
+    if maxY and fy > maxY then return false end
+    return true
+end
+
+local function interaction()
+    if farm.barrow and farm.barrow.held then return "[E] Položit kolečko", farm.ToggleBarrow end
+    if near("shop", -2.6, 2.6, 2.2) then return "[E] Obchod a výkup sena", function() shop.open = true end end
+    if near("bank", -0.6, 0.9, 2.6) then return "[E] Přepážka banky – úvěr a spoření", function() bank.open = true end end
+    if near("dealer", -6.3, 2.2, 2.4) then return "[E] Prodej strojů a servis", function() dealer.open = true end end
+    local ap, afn = animals.Interaction(G.day)
+    if ap then return ap, afn end
+    local tractor = vehicles.Nearest(1.6, "drive")
+    if tractor and not (farm.barrow and farm.barrow.held) then
+        return "[E] Nastoupit: " .. tractor.k.name, function()
+            vehicles.Enter(tractor)
+            log("W/S plyn a brzda, A/D řízení, mezerník ruční brzda, H zapojit, L žací lišty, V kabina, E vystoupit.", "#cfe3b8")
+        end
+    end
+    if farm.InBarn() then
+        local c = farm.NearContainer(9)
+        local carry = farm.CarryKg() + (c and (c.box.hay + c.box.grass) or 0)
+        if carry > 0.05 then
+            return string.format("[E] Uložit %.0f kg do stodoly", carry), function()
+                local h, g = farm.UnloadToBarn()
+                log(string.format("Ve stodole je %.0f kg sena a %.0f kg trávy (+%.1f kg).", farm.barnHay, farm.barnGrass, h + g))
+            end
+        elseif farm.barnHay + farm.barnGrass > 1 then
+            local pay = farm.barnHay * items.Defs.hay.sell * 0.8 + farm.barnGrass * items.Defs.grass.sell * 0.8
+            return string.format("[E] Zavolat výkupce – odvoz ze stodoly za %s (−20 %%)", items.Money(pay)), function()
+                addMoney(pay)
+                log(string.format("Výkupce odvezl %.0f kg za %s.", farm.barnHay + farm.barnGrass, items.Money(pay)), "#e9c46a")
+                farm.barnHay, farm.barnGrass = 0, 0
+                farm.UpdateBarnBales()
+            end
+        end
+    end
+    if farm.NearBarrow(2.0) then return "[E] Vzít kolečko", farm.ToggleBarrow end
+    if near("farmhouse", -4.6, 1.0, 1.9, 2.5) or near("farmhouse", 4.8, 1.0, 1.6, 2.5) then
+        return "[E] Spát do rána (uloží hru)", function()
+            local e = env()
+            local tod = e.time_of_day or 22
+            local hours = (24 - tod) + 6
+            if tod < 6 then hours = 6 - tod else newDay(1) end
+            needs.Sleep(hours)
+            farm.Advance(hours, _G.world.weather())
+            _G.world.environment({ time_of_day = 6.0 })
+            G.lastTod = 6.0
+            G.Save()
+            log("Vyspal ses. Den " .. G.day .. ", 6:00. Hra uložena.", "#e9c46a")
+        end
+    end
+    if near("farmhouse", 4.4, -3.6, 1.3, -0.5, 1.5) then
+        return "[E] Napít se vody z kohoutku", function()
+            needs.thirst = math.min(100, needs.thirst + 35)
+            player.Action("Use_Item", 1.2)
+            log("Napil ses vody.")
+        end
+    end
+    return nil
+end
+
+-- ------------------------------------------------------------------ použití vybraného předmětu (levé tlačítko)
+local swingT = 0
+local function useItem(dt)
+    local id, slot = inventory.Selected()
+    if not id then return end
+    local d = items.Defs[id]
+    if id == "scythe" then
+        if input.key("Mouse1") then
+            if farm.barrow and farm.barrow.held then return end
+            G.working = true
+            swingT = swingT - dt
+            if swingT <= 0 then
+                swingT = 1.15
+                player.Action("2H_Melee_Attack_Slice", 1.1, 0.75)
+                timer.after(0.45, function()
+                    local kg, onMeadow, why = farm.Swing()
+                    if why == "snow" then
+                        if not G.warnedSnow then G.warnedSnow = true; log("Pod sněhem se sekat nedá. Počkej na jaro.", "#cfe3b8") end
+                    elseif not onMeadow and not G.warnedMeadow then
+                        G.warnedMeadow = true
+                        log("Seno se dělá na loukách (mapa M). Tady jen zkrátíš trávník.", "#cfe3b8")
+                    end
+                end)
+            end
+        else
+            if swingT > 0 then farm.Flush(player.facing - 90) end
+            swingT = 0
+        end
+    elseif id == "pitchfork" then
+        if input.pressed("Mouse1") then
+            player.Action("2H_Melee_Attack_Stab", 0.9, 0.9)
+            local ok, msg = farm.Fork()
+            log(msg, ok and "#cfe3b8" or "#ffb27a")
+        end
+    elseif d and (d.kind == "food" or d.kind == "drink" or d.kind == "smoke") then
+        if input.pressed("Mouse1") then
+            local msg = needs.Consume(id)
+            if msg then
+                inventory.Remove(id, 1)
+                player.Action("Use_Item", 1.4)
+                log(msg)
+            end
+        end
+    end
+end
+
+-- ------------------------------------------------------------------ čas, počasí, roční období
+local nextWeather = 0
+local function weatherCycle()
+    if G.noWeather or game.time() < nextWeather then return end
+    nextWeather = game.time() + 240 + math.random() * 240
+    -- počasí podle měsíce; v mrazu místo deště sněží (lef/seasons)
+    local wt, clouds = seasons.PickWeather(G.day, G.temp or 10)
+    G.snowing = (wt.snow or 0) > 0
+    _G.world.weather(wt)
+    _G.world.environment({ clouds = clouds })
+end
+
+local function weatherText(w)
+    local rain = w.rain_now or 0
+    if G.snowing then return (w.snow_cover or 0) > 0.3 and "Sněží – leží sníh" or "Sněží" end
+    if (w.snow_cover or 0) > 0.3 then return "Leží sníh" end
+    if (w.lightning or 0) > 0 and rain > 0.6 then return "Bouřka" end
+    if rain > 0.5 then return "Déšť" elseif rain > 0.1 then return "Mrholení" end
+    if (w.wetness or 0) > 0.3 then return "Po dešti – mokrá tráva" end
+    return "Jasno, sucho"
+end
+
+local function advanceTime()
+    local tod = env().time_of_day or 12
+    local last = G.lastTod or tod
+    local d = tod - last
+    if d < -12 then d = d + 24; newDay(1); log("Nový den: " .. G.day, "#e9c46a") end
+    if d < 0 or d > 6 then d = 0 end
+    G.lastTod = tod
+    return d, tod
+end
+
+-- ------------------------------------------------------------------ samotest a snímky
+local function shot(name) game.screenshot(name .. ".png"); timer.sleep(0.3) end
+
+local function Selftest()
+    local only = game.env("VOXARIO_SELFTEST_ONLY") or "game"
+    G.noWeather = true
+    if graphics and graphics.detail_density then graphics.detail_density(0.5) end
+    _G.world.environment({ time_of_day = 10.5, day_length = 0 })
+    _G.world.weather({ rain = 0, snow = 0, storm = 0, wind = 0.25, instant = true })
+    timer.sleep(2)
+    timer.wait_until(function() return _G.world.loading() == 0 end)
+    -- jen auta: rychlé záběry všech aut a přívěsu před prodejnou (VOXARIO_SELFTEST_ONLY=cars)
+    if only == "cars" then
+        settings.set("lef.save.selftest", nil)
+        G.StartGame({ id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" })
+        G.noLook, G.noHud, G.freeCam = true, true, true
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        G.money = 200000
+        for _, kind in ipairs(dealer.CARS) do dealer.Buy(kind) end
+        timer.sleep(2.0)
+        local onlyKind = game.env("VOXARIO_LEF_CAR") or game.env("LEF_CAR")
+        if onlyKind == "" then onlyKind = nil end
+        for _, v in ipairs(vehicles.list) do
+          if not onlyKind or onlyKind == v.kind then
+            -- auto na volné místo na příjezdu (ostatní stojí na ploše), po záběrech zpět
+            local ox, oz, oyaw = v.x, v.z, v.yaw
+            local sx, sz = world.ToWorld("dealer", 0, 30)
+            v.x, v.z, v.yaw = sx, sz, 90
+            vehicles.Place(v)
+            timer.sleep(0.3)
+            local fx, fz = math.sin(math.rad(v.yaw)), math.cos(math.rad(v.yaw))
+            local lx, lz = -fz, fx
+            -- tři čtvrtě zepředu (osa jízdy = yaw) a z boku
+            local cx, cz = v.x + fx * 5.5 + lx * 4.0, v.z + fz * 5.5 + lz * 4.0
+            lookFrom(cx, world.Height(cx, cz) + 1.7, cz, v.x, v.y + 0.7, v.z); timer.sleep(1.5); shot("car-" .. v.kind .. "-predek")
+            cx, cz = v.x + lx * 6.5, v.z + lz * 6.5
+            lookFrom(cx, world.Height(cx, cz) + 1.4, cz, v.x, v.y + 0.7, v.z); timer.sleep(1.2); shot("car-" .. v.kind .. "-bok")
+            -- zezadu a detail přídě (kontrola, že na masce není žádný znak)
+            cx, cz = v.x - fx * 6.0 - lx * 3.0, v.z - fz * 6.0 - lz * 3.0
+            lookFrom(cx, world.Height(cx, cz) + 1.6, cz, v.x, v.y + 0.7, v.z); timer.sleep(1.2); shot("car-" .. v.kind .. "-zad")
+            local fr = v.k.front or (v.k.length or 3.4) / 2
+            cx, cz = v.x + fx * (fr + 1.6), v.z + fz * (fr + 1.6)
+            lookFrom(cx, world.Height(cx, cz) + 0.9, cz, v.x + fx * fr, v.y + 0.6, v.z + fz * fr); timer.sleep(1.2)
+            shot("car-" .. v.kind .. "-maska")
+            v.x, v.z, v.yaw = ox, oz, oyaw
+            vehicles.Place(v)
+          end
+        end
+        game.log("SELFTEST auta hotovo")
+        game.quit()
+        return
+    end
+    -- etapa 4: zvířata ve výběhu, pes u hráče, dojení, obchod se zvířaty (VOXARIO_SELFTEST_ONLY=animals)
+    if only == "animals" then   -- v CI samostatný krok (po návratu do menu se software Vulkan extrémně zpomalí)
+        settings.set("lef.save.selftest", nil)
+        G.StartGame({ id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" })
+        G.noLook, G.freeCam = true, true
+        G.money = 20000
+        for _, k in ipairs({ "cow", "cow", "sheep", "sheep", "sheep", "pig", "pig" }) do animals.Buy(k) end
+        farm.barnHay = 400
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(6.0)
+        local p = animals.PASTURE
+        local cx, cz = (p[1] + p[3]) / 2, (p[2] + p[4]) / 2
+        local function look(name, x, y, z, tx, ty, tz, wait)
+            lookFrom(x, world.Height(x, z) + y, z, tx, world.Height(tx, tz) + ty, tz); timer.sleep(wait or 2.0); shot(name)
+        end
+        look("50-vybeh-zvirata", p[3] + 6, 4.5, p[2] - 6, cx, 0.5, cz, 2.5)
+        for i, a in ipairs(animals.list) do
+            if i == 1 or a.kind ~= animals.list[i - 1].kind then
+                local f = math.rad(a.yaw)
+                local dx, dz = math.sin(f + 0.9), math.cos(f + 0.9)
+                look("51-zvire-" .. a.kind, a.x + dx * 4.2, 1.3, a.z + dz * 4.2, a.x, 0.6, a.z, 1.5)
+            end
+        end
+        -- dojení: hráč u krávy (užitek po nakrmení a novém dni)
+        animals.Feed(G.day)
+        newDay(1)
+        local cow = animals.list[1]
+        for _, a in ipairs(animals.list) do if a.kind == "cow" then cow = a; break end end
+        player.Teleport(cow.x + 1.8, cow.z, 270)
+        G.freeCam = false
+        timer.sleep(1.5)
+        game.log("SELFTEST zvířata: " .. tostring((animals.Interaction(G.day))))
+        shot("52-dojeni-prompt")
+        animals.Collect(cow)
+        game.log(string.format("SELFTEST nadojeno %.1f l mléka", inventory.Count("milk")))
+        -- pes jde s hráčem po dvoře
+        player.Teleport(4, 14, 0)
+        animals.dog.x, animals.dog.z = 6, 12
+        G.freeCam = true
+        for _ = 1, 40 do timer.sleep(0.05) end
+        look("53-pes-rek", 7.5, 1.3, 17, 4.5, 0.5, 12.5, 2.0)
+        shop.open = true; timer.sleep(0.6); shot("54-obchod-zvirata"); shop.open = false
+        G.noLook, G.freeCam = false, false
+        if only == "animals" then
+            G.Save()
+            local ok = settings.get("lef.save.selftest")
+            game.log(string.format("SELFTEST uložená zvířata: %d", #(((ok or {}).animals or {}).list or {})))
+            game.log("SELFTEST hotovo")
+            game.quit()
+            return
+        end
+        G.ToMenu()
+    end
+    -- 1) hlavní menu s náhledem postavy
+    shot("01-menu")
+    creator.a = creator.New(); creator.a.name = "Jan Novák"; creator.screen = "create"; creator.ShowPreview(creator.a)
+    timer.sleep(1.5); shot("02-tvorba-muz")
+    creator.a.gender = "f"; creator.a.outfit = "work"; creator.a.name = "Eva Dvořáková"; creator.ShowPreview(creator.a)
+    timer.sleep(1.5); shot("03-tvorba-zena")
+    local char = { id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" }
+    settings.set("lef.save.selftest", nil)
+    G.StartGame(char)
+    G.noLook = true
+    timer.sleep(2)
+    timer.wait_until(function() return _G.world.loading() == 0 end)
+    -- 2) statek zvenku, stodola, kůlna, výkupna
+    local function view(name, x, y, z, tx, ty, tz, wait)
+        G.freeCam = true
+        lookFrom(x, world.Height(x, z) + y, z, tx, world.Height(tx, tz) + ty, tz)
+        timer.sleep(wait or 2.0)
+        shot(name)
+    end
+    view("04-statek", 22, 3.5, 34, 0, 3, 0)
+    view("05-dvur-stodola", 10, 4, 22, -42, 3, -4)
+    view("06-kulna-kolecko", 30, 2.2, -2, 26, 1, -14)
+    view("07-louka", 30, 2.5, -30, 100, 0.5, -120)
+    local sx, sz = world.ToWorld("shop", 0, 14)
+    view("08-vykupna", sx, 3, sz, world.Layout.buildings[4].x, 2, world.Layout.buildings[4].z)
+    -- 3) interiér: obývák, kuchyně, chodba se schody, podkroví
+    local hx, hy = 0, world.buildings.farmhouse.y
+    G.freeCam = true
+    lookFrom(-2.6, hy + 2.1, 3.9, -5.5, hy + 0.9, -2.0); timer.sleep(1.5); shot("09-obyvak")
+    lookFrom(2.6, hy + 2.0, 3.8, 5.5, hy + 0.9, -3.5); timer.sleep(1.5); shot("10-kuchyne")
+    lookFrom(-1.2, hy + 1.8, 4.2, 1.0, hy + 2.6, -1.0); timer.sleep(1.5); shot("11-chodba-schody")
+    lookFrom(1.0, hy + 5.3, 3.6, -4.6, hy + 3.8, 0.0); timer.sleep(1.5); shot("12-podkrovi")
+    local ix, iz = world.ToWorld("shop", 1.0, 3.8)
+    local kx, kz = world.ToWorld("shop", -3.0, 0.0)
+    lookFrom(ix, world.buildings.shop.y + 1.7, iz, kx, world.buildings.shop.y + 1.2, kz); timer.sleep(1.5); shot("13-obchod-uvnitr")
+    -- 4) sečení: hráč na louce, kosa, řádky; schnutí na seno
+    G.freeCam = false
+    player.Teleport(60, -60, 180)
+    timer.sleep(1.5)
+    player.cam.pitch = 18
+    player.cam.yaw = 200
+    timer.sleep(1.0)
+    shot("14-hrac-louka-kosa")
+    for i = 1, 26 do
+        player.facing = 180
+        player.Action("2H_Melee_Attack_Slice", 1.1, 0.75)
+        farm.Swing()
+        local x, _, z = player.Pos()
+        player.Teleport(x, z - 1.1, 180)
+        timer.sleep(0.12)
+    end
+    farm.Flush(90)
+    player.Teleport(63, -62, 200)
+    player.cam.yaw = 160; player.cam.pitch = 22
+    timer.sleep(2.0)
+    shot("15-posekana-louka")
+    farm.Advance(6, { rain_now = 0, wetness = 0 })
+    timer.sleep(1.0)
+    shot("16-seno-uschlo")
+    -- 5) vidle a kolečko
+    inventory.selected = 2
+    updateHeld()
+    local sx2, sz2 = shedSpot()
+    farm.barrow.x, farm.barrow.z = 61, -66
+    timer.sleep(0.5)
+    for _ = 1, 4 do farm.Fork() end
+    player.Teleport(62, -64, 180)
+    timer.sleep(1.5)
+    shot("17-vidle-kolecko")
+    -- 6) HUD, inventář, první osoba, mapa, obchod, nastavení
+    inventory.open = true; timer.sleep(0.6); shot("18-inventar"); inventory.open = false
+    player.ToggleView(); player.cam.pitch = 25; timer.sleep(1.2); shot("19-prvni-osoba"); player.ToggleView()
+    hud.mapOpen = true; timer.sleep(0.6); shot("20-mapa"); hud.mapOpen = false
+    shop.open = true; timer.sleep(0.6); shot("21-obchod"); shop.open = false
+    options.open = true; timer.sleep(0.6); shot("22-nastaveni"); options.open = false
+    -- 7) večer: světla v domě, západ slunce
+    _G.world.environment({ time_of_day = 20.4 })
+    G.freeCam = true
+    view("23-vecer-statek", 18, 2.5, 26, 0, 3, 0, 2.5)
+    _G.world.weather({ rain = 0.9, instant = true })
+    _G.world.environment({ time_of_day = 14 })
+    view("24-dest-louka", 40, 2.0, -36, 90, 0.5, -110, 2.5)
+    -- 8) etapa 2: prodejna strojů, banka, jízda traktorem, žací stroj, vlek, bláto a lano
+    _G.world.weather({ rain = 0, storm = 0, wind = 0.2, instant = true })
+    _G.world.environment({ time_of_day = 11.0 })
+    local function at(id, lx, lz) local x, z = world.ToWorld(id, lx, lz); return x, z end
+    local dx0, dz0 = at("dealer", 14, 34)
+    view("25-prodejna", dx0, 3.5, dz0, world.buildings.dealer.x, 3, world.buildings.dealer.z, 2.5)
+    local bx0, bz0 = at("bank", 5, 15)
+    view("26-banka", bx0, 2.4, bz0, world.buildings.bank.x, 3, world.buildings.bank.z, 2.5)
+    local by = world.buildings.bank.y
+    local ix2, iz2 = at("bank", 2.2, 3.6)
+    local tx2, tz2 = at("bank", -1.5, -2.5)
+    lookFrom(ix2, by + 1.75, iz2, tx2, by + 1.3, tz2); timer.sleep(1.5); shot("27-banka-prepazka")
+    G.money = 600
+    bank.Borrow(8000)
+    bank.Deposit(500)
+    bank.open = true; timer.sleep(0.6); shot("28-banka-ui"); bank.open = false
+    dealer.open = true; timer.sleep(0.6); shot("29-prodejna-ui"); dealer.open = false
+    G.money = 30000   -- ceny strojů v Kč: na všechny tři musí stačit
+    dealer.Buy("tractor"); dealer.Buy("trailer"); dealer.Buy("mower")
+    local cnt = #vehicles.list
+    game.log("SELFTEST stroje koupeny: " .. cnt .. ", peníze " .. items.Money(G.money))
+    local ax, az = at("dealer", 0, 26)
+    local ex, ez = at("dealer", 0, 13)
+    view("30-stroje-plocha", ax, 3.0, az, ex, 1.0, ez, 2.5)
+    local tr, trl, mw = vehicles.list[1], vehicles.list[2], vehicles.list[3]
+    -- žací stroj na louce za kůlnou
+    G.freeCam = false
+    local function put(v, x, z, yaw) v.x, v.z, v.yaw, v.v, v.sink = x, z, yaw, 0, 0; vehicles.Place(v) end
+    put(tr, 70, -52, 180)
+    put(mw, 70, -54.2, 180)
+    tr.hitch, mw.towedBy, tr.mower, mw.lowered = mw, tr, mw, true
+    vehicles.Enter(tr)
+    vehicles.autopilot = function() return { throttle = 1, steer = 0.08, handbrake = false } end
+    vehicles.cam.yaw, vehicles.cam.pitch = 140, 16
+    timer.sleep(6.0)
+    shot("31-traktor-seci")
+    vehicles.cam.fp = true; timer.sleep(1.2); shot("32-kabina"); vehicles.cam.fp = false
+    game.log(string.format("SELFTEST sečení strojem: %.0f kg, %.1f km/h", tr.mowedKg or 0, math.abs(tr.v) * 3.6))
+    vehicles.autopilot = function() return { throttle = 0, steer = 0, handbrake = true } end
+    timer.sleep(1.0)
+    -- vlek se senem na silnici
+    vehicles.ToggleHitch(tr)
+    put(tr, 40, 79, 90)
+    put(trl, 40 - tr.k.rear - trl.k.drawbar, 79, 90)
+    trl.hay = 650; vehicles.UpdateLoad(trl)
+    tr.hitch, trl.towedBy = trl, tr
+    vehicles.autopilot = function() return { throttle = 1, steer = 0, handbrake = false } end
+    vehicles.cam.yaw, vehicles.cam.pitch = 200, 14
+    timer.sleep(5.0)
+    shot("33-vlek-seno")
+    game.log(string.format("SELFTEST vlek: %.1f km/h", math.abs(tr.v) * 3.6))
+    vehicles.autopilot = function() return { throttle = 0, steer = 0, handbrake = true } end
+    timer.sleep(1.0)
+    vehicles.ToggleHitch(tr)
+    -- bláto po dešti: kola prokluzují a traktor se zahrabe
+    G.wetOverride = 1.0
+    put(tr, 38, -35, 0)
+    vehicles.autopilot = function() return { throttle = 1, steer = 0, handbrake = false } end
+    vehicles.cam.yaw, vehicles.cam.pitch = 210, 18
+    timer.sleep(9.0)
+    shot("34-blato-uvizl")
+    game.log(string.format("SELFTEST bláto: povrch %s, zabořeno %.0f cm, prokluz %.2f", tr.surface and tr.surface.name or "?",
+        (tr.sink or 0) * 100, tr.spin or 0))
+    -- druhý traktor ho vytáhne na laně
+    vehicles.autopilot = nil
+    vehicles.Exit(true)
+    local t2 = vehicles.Spawn("tractor", 38, -26, 0)
+    inventory.Add("rope", 1)
+    vehicles.AttachRope(t2, tr)
+    vehicles.Enter(t2)
+    vehicles.autopilot = function() return { throttle = 1, steer = 0, handbrake = false } end
+    vehicles.cam.yaw, vehicles.cam.pitch = 130, 20
+    timer.sleep(5.0)
+    shot("35-lano-vytazeni")
+    game.log(string.format("SELFTEST lano: uvízlý zabořen %.0f cm, posun %.1f m", (tr.sink or 0) * 100, tr.z + 35))
+    vehicles.autopilot = nil
+    vehicles.DetachRope(t2)
+    vehicles.Exit(true)
+    G.wetOverride = nil
+    -- 9) etapa 3: auto (hatchback) s přívěsem na silnici
+    G.money = G.money + 20000
+    dealer.Buy("hatchback"); dealer.Buy("car_trailer")
+    local car, ctr = vehicles.list[#vehicles.list - 1], vehicles.list[#vehicles.list]
+    put(car, 60, 80, 90)
+    put(ctr, 60 - car.k.rear - ctr.k.drawbar, 80, 90)
+    ctr.hay = 400; vehicles.UpdateLoad(ctr)
+    car.hitch, ctr.towedBy = ctr, car
+    vehicles.Enter(car)
+    vehicles.autopilot = function() return { throttle = 0.8, steer = 0, handbrake = false } end
+    vehicles.cam.yaw, vehicles.cam.pitch, vehicles.cam.distance = 225, 12, 8.5
+    timer.sleep(4.0)
+    shot("36-auto-privez")
+    game.log(string.format("SELFTEST auto s přívěsem: %.0f km/h", math.abs(car.v) * 3.6))
+    vehicles.autopilot = function() return { throttle = 0, steer = 0, handbrake = true } end
+    timer.sleep(1.5)
+    vehicles.cam.fp = true; timer.sleep(1.0); shot("37-auto-kabina"); vehicles.cam.fp = false
+    vehicles.autopilot = nil
+    vehicles.Exit(true)
+    G.freeCam = true
+    -- 10) etapa 3: roční období – slunce podle data, sníh, teplota v HUD
+    local function season(name, day, tod, wt, snow, x, y, z, tx, ty, tz)
+        G.day = day
+        seasons.ApplySun(day)
+        _G.world.environment({ time_of_day = tod })
+        wt.instant, wt.snow_cover, wt.wetness = true, snow, 0
+        _G.world.weather(wt)
+        G.snowing = (wt.snow or 0) > 0
+        view(name, x, y, z, tx, ty, tz, 3.0)
+        game.log(string.format("SELFTEST %s: %s, %s, slunce %.2f", name, seasons.DateText(day),
+            seasons.HudText(day, tod, _G.world.weather()), (env().sun_direction or { 0, 0 })[2] or 0))
+    end
+    season("38-leto-vecer-2030", 10, 20.5, { rain = 0, snow = 0, wind = 0.2 }, 0, 26, 3.0, 30, -2, 3.5, 0)
+    season("39-podzim", 21, 15.0, { rain = 0, snow = 0, wind = 0.5 }, 0, 36, 1.9, -40, 110, 1.0, -120)
+    season("40-zima-snih-statek", 28, 11.5, { rain = 0, snow = 0.7, wind = 0.35 }, 1.0, 26, 3.0, 30, -2, 3.5, 0)
+    season("41-zima-1630-tma", 28, 16.6, { rain = 0, snow = 0, wind = 0.2 }, 1.0, 22, 3.5, 34, 0, 3, 0)
+    _G.world.weather({ rain = 0, snow = 0, instant = true, snow_cover = 0 })
+    G.snowing = false
+    G.day = 1
+    seasons.ApplySun(1)
+    -- 11) záběry bez rozhraní pro katalog StudioVoxario Connect (promo-*.png)
+    G.noHud = true
+    _G.world.weather({ rain = 0, storm = 0, wind = 0.2, instant = true })
+    _G.world.environment({ time_of_day = 18.2, clouds = 0.35 })
+    view("promo-1-statek", 26, 3.0, 30, -2, 3.5, 0, 3.0)
+    view("promo-2-louka", 36, 1.9, -40, 110, 1.0, -120, 2.5)
+    _G.world.environment({ time_of_day = 10.5 })
+    view("promo-3-dvur", -14, 5.0, 30, -40, 2.5, -10, 2.5)
+    view("promo-4-stodola", -20, 2.2, 14, -42, 4, -4, 2.5)
+    G.noHud = false
+    G.Save()
+    local ok = settings.get("lef.save.selftest")
+    game.log(ok and "SELFTEST uložení OK" or "SELFTEST uložení CHYBA")
+    if ok then
+        game.log(string.format("SELFTEST uložené stroje: %d, úvěr %s", #(ok.vehicles or {}), items.Money((ok.bank or {}).loan or 0)))
+    end
+    game.log("SELFTEST hotovo")
+    game.quit()
+end
+
+-- ------------------------------------------------------------------ engine
+function on_start()
+    hud.Init()
+    options.Load()
+    options.Apply()
+    _G.world.environment({ day_night = true, real_time = false, time_of_day = 9.0, day_length = DAY_MINUTES, fog = 0.00045,
+        shadow_distance = 220, haze = 0.35, exposure = 0.95, ambient = 0.55, night_exposure = 1.4, contrast = 1.06,
+        saturation = 1.04, clouds = 0.35, bloom = 0.08, style = "realistic" })
+    world.Build()
+    farm.Init()
+    if game.custom_pause then game.custom_pause(true) end
+    creator.LoadList()
+    creator.ShowPreview(creator.New())
+    -- chyba v samotestu = konec s chybou (dřív korutina umřela a hra běžela až do vypršení limitu CI)
+    if game.selftest() then timer.start(function()
+        local ok, err = pcall(Selftest)
+        if not ok then game.log("Script error (selftest): " .. tostring(err)); game.quit() end
+    end); return end
+    nextWeather = game.time() + 300
+end
+
+local function overlay()
+    return G.menuOpen or options.open or shop.open or bank.open or dealer.open or inventory.open or hud.mapOpen
+end
+
+-- ovládání ve stroji (E, H, L, V, T)
+local function machineKeys()
+    local t = vehicles.driving
+    if input.pressed("E") then
+        if math.abs(t.v) > 1.5 then log("Nejdřív zastav.") else vehicles.Exit() end
+        return
+    end
+    if input.pressed("H") then
+        if t.towing then
+            vehicles.DetachRope(t); log("Lano odpojeno.")
+        elseif t.hitch or vehicles.NearHitch(t) then
+            log(vehicles.ToggleHitch(t))
+        else
+            local o = vehicles.RopeTarget(t)
+            if o and inventory.Count("rope") > 0 then vehicles.AttachRope(t, o)
+            elseif o then log("Na vytažení stroje potřebuješ tažné lano (prodejna strojů).", "#ffb27a")
+            else log(vehicles.ToggleHitch(t)) end
+        end
+    end
+    if input.pressed("L") then
+        if t.mower then
+            t.mower.lowered = not t.mower.lowered
+            if not t.mower.lowered then farm.FlushMachine(t.yaw) end
+            log(t.mower.lowered and "Žací lišty spuštěné – jeď pomalu po louce." or "Žací lišty zvednuté.")
+        elseif t.k.car then log("Auto nemá žací stroj.")
+        else log("Za traktorem není žací stroj.") end
+    end
+    if input.pressed("V") then vehicles.cam.fp = not vehicles.cam.fp end
+    if input.pressed("T") and (t.sink or 0) > 0.12 then dealer.Tow() end
+end
+
+-- samotest: průběžný záznam (snímky za sekundu, načítání) – kvůli zaseknutí v CI
+local dbgT, dbgN = 0, 0
+function on_update(dt)
+    if G.selftest or game.env("VOXARIO_SELFTEST_ONLY") then
+        dbgN = dbgN + 1
+        if os.clock() - dbgT > 20 then
+            game.log(string.format("SELFTEST tik: %d snímků, dt %.3f, načítání %d, mode %s", dbgN, dt, _G.world.loading and _G.world.loading() or -1, tostring(G.mode)))
+            dbgT, dbgN = os.clock(), 0
+        end
+    end
+    if G.mode == "menu" then
+        creator.Update(dt)
+        if not G.freeCam and creator.preview then
+            local p = entity.get_position(creator.preview)
+            local px, py, pz = p.x or p[1], p.y or p[2], p.z or p[3]
+            lookFrom(px - 1.0, py + 1.45, pz + 3.6, px - 1.15, py + 1.05, pz)
+        end
+        if input.lock_mouse then input.lock_mouse(false) end
+        return
+    end
+    if G.mode ~= "play" then return end
+    local hours, tod = advanceTime()
+    local w = _G.world.weather()
+    G.working = false
+    local typing = ui.wants_keyboard()
+    if not typing then
+        if input.pressed("Escape") then
+            if shop.open then shop.open = false
+            elseif bank.open then bank.open = false
+            elseif dealer.open then dealer.open = false
+            elseif options.open then options.open = false
+            elseif inventory.open then inventory.open = false
+            elseif hud.mapOpen then hud.mapOpen = false
+            else G.menuOpen = not G.menuOpen end
+        end
+        if not G.menuOpen and not options.open and not shop.open and not bank.open and not dealer.open then
+            if input.pressed("I") or input.pressed("Tab") then inventory.Toggle() end
+            if input.pressed("M") then hud.mapOpen = not hud.mapOpen end
+            if input.pressed("O") then options.Toggle() end
+        end
+    end
+    local free = not overlay()
+    local driving = vehicles.driving
+    player.inputEnabled = free and not typing and not driving
+    if driving then
+        if free and not typing then machineKeys() end
+    elseif free then
+        inventory.HandleKeys()
+        if input.pressed("V") then player.ToggleView() end
+        if input.pressed("E") then
+            local _, fn = interaction()
+            if fn then fn() end
+        end
+        useItem(dt)
+    end
+    updateHeld()
+    -- klouzání: mokrá tráva po dešti, bláto u řeky a na polních cestách
+    local wet = G.wetOverride or w.wetness or 0
+    local grip = 14 - wet * 9
+    player.slow = needs.Fitness()
+    player.drunk = math.min(1, needs.alcohol * 0.8)
+    vehicles.Update(dt, wet, free and not typing)
+    animals.Update(dt, tod, w, vehicles.driving ~= nil)
+    if vehicles.driving then
+        if not G.freeCam then vehicles.UpdateCamera(dt, free and not G.noLook) end
+    else
+        player.Update(dt, { heavy = farm.barrow and farm.barrow.held, walk = G.working, grip = grip, carry = farm.CarryKg() > 8,
+                            faceCamera = G.working })
+        if not G.freeCam then player.UpdateCamera(dt, free and not G.noLook) end
+    end
+    if input.lock_mouse then input.lock_mouse(free and not G.noLook) end
+    if game.camera_fov then game.camera_fov(player.cam.fp and options.s.fov_fp or options.s.fov) end
+    -- roční období: teplota, růst trávy, schnutí, sníh na loukách
+    G.temp = seasons.Temperature(G.day, tod, w)
+    farm.growFactor = seasons.GrowFactor(G.day, G.temp)
+    farm.dryFactor = seasons.DryFactor(G.temp)
+    farm.snowBlock = (w.snow_cover or 0) > 0.35
+    if G.snowing and G.temp > 2.5 then _G.world.weather({ snow = 0, rain = 0.5 }); G.snowing = false end
+    farm.Update(dt, hours, w)
+    needs.Update(hours, G.working)
+    weatherCycle()
+    -- automatické uložení každé 2 herní hodiny
+    G.saveAcc = (G.saveAcc or 0) + hours
+    if G.saveAcc > 2 then G.saveAcc = 0; G.Save() end
+    G.tod = tod
+    G.weather = w
+end
+
+
+local function pauseMenu()
+    local sw, sh = ui.screen()
+    ui.fade(0.55, "#000000")
+    local w, h = 460, 470
+    local x, y = sw / 2 - w / 2, sh / 2 - h / 2
+    ui.rect(x, y, w, h, "#0f1411f4", 12)
+    ui.font("h1"); ui.text(sw / 2, y + 24, "Pauza", { align = "center", size = 38, color = "#e9c46a" }); ui.pop_font()
+    local by = y + 100
+    local function b(label)
+        local r = ui.button_at(x + 40, by, w - 80, 56, label, { color = "#1b231d", hover = "#3d5a2a", rounding = 8, font = "h2", size = 26 })
+        by = by + 68
+        return r
+    end
+    if b("Pokračovat") then G.menuOpen = false end
+    if b("Uložit hru") then G.Save(); log("Hra uložena.", "#e9c46a"); G.menuOpen = false end
+    if b("Nastavení") then options.open = true end
+    if b("Hlavní menu (uloží)") then G.ToMenu() end
+    if b("Ukončit hru (uloží)") then G.Save(); game.quit() end
+end
+
+function on_gui()
+    if G.mode == "menu" then
+        local r = creator.Draw()
+        options.Draw()
+        if r then
+            if r.action == "play" then G.StartGame(r.char)
+            elseif r.action == "options" then options.open = true
+            elseif r.action == "quit" then game.quit() end
+        end
+        return
+    end
+    if G.mode ~= "play" or G.noHud then return end
+    local e = env()
+    local w = G.weather or {}
+    local city = creator.CityById(G.char.city)
+    local prompt = nil
+    local status, stuck
+    if vehicles.driving then
+        status, stuck = vehicles.Status()
+        local t = vehicles.driving
+        if not overlay() then
+            if (t.sink or 0) > 0.12 then prompt = string.format("Uvízl jsi v blátě – vytáhni ho traktorem na laně, nebo [T] odtah za %s", items.Money(dealer.TOW_PRICE))
+            elseif vehicles.NearHitch(t) then prompt = "[H] Zapojit: " .. vehicles.NearHitch(t).k.name
+            elseif t.mower and not t.mower.lowered and world.MeadowAt(t.x, t.z) then prompt = "[L] Spustit žací lišty"
+            elseif math.abs(t.v) < 0.5 then prompt = "[E] Vystoupit" end
+        end
+    elseif not overlay() then prompt = interaction() end
+    if not prompt and not overlay() and not vehicles.driving then
+        local id = inventory.Selected()
+        if id == "pitchfork" and farm.NearSwath(2.2) then prompt = "[Levé tlačítko] Nabrat vidlemi" end
+        if id == "scythe" and world.MeadowAt(player.Pos()) and not G.working then prompt = "[Drž levé tlačítko] Sekat" end
+    end
+    local name = world.Layout.buildings[4]
+    ui.world_label(name.x, world.buildings.shop.y + 4.6, name.z, name.name, { size = 20, color = "#f1ede2", max_distance = 90 })
+    for _, id in ipairs({ "bank", "dealer" }) do
+        local b = world.buildings[id]
+        if b then ui.world_label(b.x, b.y + (id == "bank" and 7.6 or 7.4), b.z, b.def.name, { size = 20, color = "#f1ede2", max_distance = 110 }) end
+    end
+    hud.Draw({ money = G.money, day = G.day, tod = e.time_of_day or 12, season = seasons.HudText(G.day, e.time_of_day or 12, w), weatherText = weatherText(w),
+               needs = needs, place = string.format("Statek u města %s (%s)", city.name, city.country), prompt = prompt,
+               fp = player.cam.fp, carry = farm.CarryKg(), barrow = farm.barrow and farm.barrow.held and farm.BarrowLoad() or nil })
+    if status then
+        local sw, sh = ui.screen()
+        ui.text(sw / 2, sh - 236, status, { align = "center", size = 24, color = stuck and "#ffb27a" or "#e9f0dc", shadow = true })
+    end
+    inventory.DrawBar()
+    inventory.Draw()
+    if hud.mapOpen then local x, _, z = player.Pos(); hud.DrawMap(world.Layout, x, z, player.facing) end
+    shop.Draw()
+    bank.Draw()
+    dealer.Draw()
+    if G.menuOpen and not options.open then pauseMenu() end
+    options.Draw()
+end

@@ -9,13 +9,14 @@ import { useToast } from "@/hooks/use-toast";
 import { Gamepad2, Loader2, Trash2, UserPlus } from "lucide-react";
 
 /**
- * Přístupy ke hrám (StudioVoxario Connect): kdo smí stáhnout a hrát Ashes of Eryon a Fantasy.
+ * Přístupy ke hrám (StudioVoxario Connect): kdo smí stáhnout a hrát Ashes of Eryon, Fantasy a Life Estate Farm.
  * Stejná data spravuje i stránka Správa v aplikaci StudioVoxario Connect (RPC game_admin_access_*).
- * Ashes of Eryon spravuje jen správce, Fantasy i editor.
+ * Ashes of Eryon spravuje jen správce, ostatní hry i editor.
  */
 const GAMES = [
   { id: "ashes-of-eryon", name: "Ashes of Eryon" },
   { id: "fantasy", name: "Fantasy" },
+  { id: "life-estate-farm", name: "Life Estate Farm" },
 ] as const;
 
 type Row = { user_id: string; email: string | null; name: string | null; note: string | null; created_at: string };

@@ -1,0 +1,11 @@
+{
+    "EngineVersion": "1.42.0",
+    "MainFile": "Scenes/Main.vscene",
+    "ProjectName": "LifeEstateFarm",
+    "ProjectType": "Game",
+    "Settings": {
+        "Graphics": { "DefaultAPI": "Vulkan", "EnableDLSS": true, "GlobalIllumination": "RayTraced" },
+        "Physics": { "Gravity": [0.0, -9.81, 0.0] }
+    },
+    "StartupScene": "Scenes/Main.vscene"
+}

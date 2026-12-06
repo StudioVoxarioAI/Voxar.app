@@ -1,0 +1,17 @@
+Povrchy a materiály: fotoskeny Poly Haven (https://polyhaven.com), licence CC0 1.0.
+Vygenerováno skriptem tools/lef_textures.py.
+
+louka: https://polyhaven.com/a/leafy_grass
+blato: https://polyhaven.com/a/brown_mud_02
+sterk: https://polyhaven.com/a/gravel_road
+pole: https://polyhaven.com/a/farm_soil
+omitka: https://polyhaven.com/a/plastered_wall_02
+tasky: https://polyhaven.com/a/clay_roof_tiles_02
+prkna: https://polyhaven.com/a/raw_plank_wall
+podlaha: https://polyhaven.com/a/old_wooden_floor_02
+cihla: https://polyhaven.com/a/brick_wall_02
+beton: https://polyhaven.com/a/concrete_floor_02
+stena: https://polyhaven.com/a/beige_wall_001
+dlazba: https://polyhaven.com/a/floor_tiles_06
+asfalt: https://polyhaven.com/a/asphalt_02
+tramy: https://polyhaven.com/a/old_planks_02
