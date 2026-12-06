@@ -3,6 +3,7 @@
 local items = require("lef.items")
 local inventory = require("lef.inventory")
 local farm = require("lef.farm")
+local animals = require("lef.animals")
 local M = { open = false, tab = 1, money = nil }
 local ACCENT, TEXT, DIM = "#e9c46a", "#f1ede2", "#a9b3a3"
 
@@ -24,7 +25,7 @@ local function sell(kind, fromBarrow)
     if kg <= 0.01 then return end
     local pay = kg * d.sell
     M.addMoney(pay)
-    M.log(string.format("Prodáno %.1f kg (%s) za %s", kg, d.name, items.Money(pay)))
+    M.log(string.format("Prodáno %.1f %s (%s) za %s", kg, d.unit or "kg", d.name, items.Money(pay)))
 end
 
 function M.Draw()
@@ -52,6 +53,19 @@ function M.Draw()
                 ui.spacing()
                 ui.label(string.format("Tráva: %.1f kg v náruči, %.1f kg v kolečku / na vleku", grass, bg), TEXT)
                 if ui.button("Prodat trávu (" .. items.Money((grass + bg) * items.Defs.grass.sell) .. ")", 420, 46) then sell("grass", true) end
+                for _, id in ipairs({ "milk", "goat_milk", "wool" }) do
+                    local n = inventory.Count(id)
+                    if n > 0.01 then
+                        local d = items.Defs[id]
+                        ui.spacing()
+                        ui.label(string.format("%s: %.1f %s (%s/%s)", d.name, n, d.unit, items.Money(d.sell), d.unit), TEXT)
+                        if ui.button("Prodat##" .. id, 420, 46) then sell(id) end
+                    end
+                end
+                ui.end_tab()
+            end
+            if ui.tab("Zvířata") then
+                animals.DrawShopTab(TEXT, ACCENT, DIM)
                 ui.end_tab()
             end
             if ui.tab("Potraviny a nápoje") then

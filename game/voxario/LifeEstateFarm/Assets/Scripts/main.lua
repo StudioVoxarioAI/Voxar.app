@@ -18,6 +18,7 @@ local vehicles = require("lef.vehicles")
 local bank = require("lef.bank")
 local dealer = require("lef.dealer")
 local seasons = require("lef.seasons")
+local animals = require("lef.animals")
 
 local G = { mode = "menu", money = 250, day = 1, char = nil, menuOpen = false, lastTod = nil, held = nil, heldId = nil }
 _G.lef = G
@@ -44,6 +45,7 @@ local function addMoney(v) G.money = math.max(0, G.money + v) end
 shop.Bind(getMoney, addMoney, log)
 dealer.Bind(getMoney, addMoney, log)
 bank.Bind(getMoney, addMoney, log, function() return G.day end)
+animals.Bind(getMoney, addMoney, log)
 vehicles.log = log
 
 -- nový herní den: úroky v bance, slunce podle data (roční období)
@@ -52,6 +54,7 @@ local function newDay(n)
     local oldSeason = seasons.Season(G.day)
     G.day = G.day + n
     bank.NewDay(n)
+    for d = G.day - n + 1, G.day do animals.NewDay(d) end
     seasons.ApplySun(G.day)
     local s = seasons.Season(G.day)
     if s ~= oldSeason then
@@ -89,7 +92,7 @@ function G.Save()
     local e = env()
     settings.set(saveKey(), { v = 1, money = G.money, day = G.day, tod = e.time_of_day or 8, x = x, z = z, yaw = player.facing,
         fp = player.cam.fp, inv = inventory.Serialize(), needs = needs.Serialize(), farm = farm.Serialize(),
-        vehicles = vehicles.Serialize(), bank = bank.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
+        vehicles = vehicles.Serialize(), bank = bank.Serialize(), animals = animals.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
     if settings.save then settings.save() end
 end
 
@@ -118,6 +121,7 @@ function G.StartGame(char)
         farm.Deserialize(data.farm, shedSpot())
         vehicles.Deserialize(data.vehicles)
         bank.Deserialize(data.bank)
+        animals.Deserialize(data.animals, data.x or L.spawn.x, data.z or L.spawn.z)
         _G.world.environment({ time_of_day = data.tod or 8 })
         _G.world.weather({ snow_cover = tonumber(data.snow) or 0 })
         if data.fp and not player.cam.fp then player.ToggleView() end
@@ -130,6 +134,7 @@ function G.StartGame(char)
         farm.Deserialize(nil, shedSpot())
         vehicles.ClearAll()
         bank.Reset()
+        animals.NewGame(L.spawn.x, L.spawn.z)
         _G.world.environment({ time_of_day = 7.5 })
         if options.s.fp then player.ToggleView() end
         local city = creator.CityById(char.city)
@@ -147,6 +152,7 @@ end
 function G.ToMenu()
     G.Save()
     vehicles.ClearAll()
+    animals.ClearAll()
     bank.open, dealer.open = false, false
     farm.ClearAll()
     player.Destroy()
@@ -176,6 +182,8 @@ local function interaction()
     if near("shop", -2.6, 2.6, 2.2) then return "[E] Obchod a výkup sena", function() shop.open = true end end
     if near("bank", -0.6, 0.9, 2.6) then return "[E] Přepážka banky – úvěr a spoření", function() bank.open = true end end
     if near("dealer", -6.3, 2.2, 2.4) then return "[E] Prodej strojů a servis", function() dealer.open = true end end
+    local ap, afn = animals.Interaction(G.day)
+    if ap then return ap, afn end
     local tractor = vehicles.Nearest(1.6, "drive")
     if tractor and not (farm.barrow and farm.barrow.held) then
         return "[E] Nastoupit: " .. tractor.k.name, function()
@@ -324,7 +332,8 @@ local function Selftest()
         G.money = 200000
         for _, kind in ipairs(dealer.CARS) do dealer.Buy(kind) end
         timer.sleep(2.0)
-        local onlyKind = game.env("LEF_CAR")
+        local onlyKind = game.env("VOXARIO_LEF_CAR") or game.env("LEF_CAR")
+        if onlyKind == "" then onlyKind = nil end
         for _, v in ipairs(vehicles.list) do
           if not onlyKind or onlyKind == v.kind then
             -- auto na volné místo na příjezdu (ostatní stojí na ploše), po záběrech zpět
@@ -354,6 +363,59 @@ local function Selftest()
         game.log("SELFTEST auta hotovo")
         game.quit()
         return
+    end
+    -- etapa 4: zvířata ve výběhu, pes u hráče, dojení, obchod se zvířaty (VOXARIO_SELFTEST_ONLY=animals)
+    if only == "animals" or only == "game" then
+        settings.set("lef.save.selftest", nil)
+        G.StartGame({ id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" })
+        G.noLook, G.freeCam = true, true
+        G.money = 20000
+        for _, k in ipairs({ "cow", "cow", "sheep", "sheep", "sheep", "pig", "pig" }) do animals.Buy(k) end
+        farm.barnHay = 400
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(6.0)
+        local p = animals.PASTURE
+        local cx, cz = (p[1] + p[3]) / 2, (p[2] + p[4]) / 2
+        local function look(name, x, y, z, tx, ty, tz, wait)
+            lookFrom(x, world.Height(x, z) + y, z, tx, world.Height(tx, tz) + ty, tz); timer.sleep(wait or 2.0); shot(name)
+        end
+        look("50-vybeh-zvirata", p[3] + 6, 4.5, p[2] - 6, cx, 0.5, cz, 2.5)
+        for i, a in ipairs(animals.list) do
+            if i == 1 or a.kind ~= animals.list[i - 1].kind then
+                local f = math.rad(a.yaw)
+                local dx, dz = math.sin(f + 0.9), math.cos(f + 0.9)
+                look("51-zvire-" .. a.kind, a.x + dx * 4.2, 1.3, a.z + dz * 4.2, a.x, 0.6, a.z, 1.5)
+            end
+        end
+        -- dojení: hráč u krávy (užitek po nakrmení a novém dni)
+        animals.Feed(G.day)
+        newDay(1)
+        local cow = animals.list[1]
+        for _, a in ipairs(animals.list) do if a.kind == "cow" then cow = a; break end end
+        player.Teleport(cow.x + 1.8, cow.z, 270)
+        G.freeCam = false
+        timer.sleep(1.5)
+        game.log("SELFTEST zvířata: " .. tostring((animals.Interaction(G.day))))
+        shot("52-dojeni-prompt")
+        animals.Collect(cow)
+        game.log(string.format("SELFTEST nadojeno %.1f l mléka", inventory.Count("milk")))
+        -- pes jde s hráčem po dvoře
+        player.Teleport(4, 14, 0)
+        animals.dog.x, animals.dog.z = 6, 12
+        G.freeCam = true
+        for _ = 1, 40 do timer.sleep(0.05) end
+        look("53-pes-rek", 7.5, 1.3, 17, 4.5, 0.5, 12.5, 2.0)
+        shop.open = true; timer.sleep(0.6); shot("54-obchod-zvirata"); shop.open = false
+        G.noLook, G.freeCam = false, false
+        if only == "animals" then
+            G.Save()
+            local ok = settings.get("lef.save.selftest")
+            game.log(string.format("SELFTEST uložená zvířata: %d", #(((ok or {}).animals or {}).list or {})))
+            game.log("SELFTEST hotovo")
+            game.quit()
+            return
+        end
+        G.ToMenu()
     end
     -- 1) hlavní menu s náhledem postavy
     shot("01-menu")
@@ -680,6 +742,7 @@ function on_update(dt)
     player.slow = needs.Fitness()
     player.drunk = math.min(1, needs.alcohol * 0.8)
     vehicles.Update(dt, wet, free and not typing)
+    animals.Update(dt, tod, w, vehicles.driving ~= nil)
     if vehicles.driving then
         if not G.freeCam then vehicles.UpdateCamera(dt, free and not G.noLook) end
     else
