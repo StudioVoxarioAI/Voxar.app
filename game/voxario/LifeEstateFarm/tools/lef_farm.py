@@ -11,6 +11,8 @@ Rozměry podle skutečných venkovských staveb (metry):
   stodola     24 x 14 m, stěny 6 m, vrata 4,6 x 4,6 m na obou štítech (projede traktor s vlekem), betonová podlaha
   kůlna       8 x 5 m, otevřená vpředu, pultová střecha (nářadí, kolečko)
   plot        dřevěný ohradník, pole 3 m
+  banka       12 x 10 m, dvě podlaží, hala s přepážkou za sklem, trezor, kancelář
+  strojírna   hala 20 x 14 m (6 m), výloha, vrata servisu 4,5 m, kancelář, odstavná plocha 28 x 14 m
 Celá stavba je jeden model s kolizí sítě (collider = "mesh"): zdi, schody, podlahy i nábytek.
 Počátek modelu = střed půdorysu na úrovni terénu, vchod míří na +Z.
 """
@@ -463,7 +465,136 @@ def shop():
     b.save("shop")
 
 
+
+# ------------------------------------------------------------------ banka
+def bank():
+    """Venkovská pobočka banky 12 x 10 m, dvě podlaží (přízemí 3,3 m): hala s přepážkou za sklem, trezor, kancelář."""
+    b = Builder()
+    W, D = 12.0, 10.0
+    x0, x1, z0, z1 = -W / 2, W / 2, -D / 2, D / 2
+    t = 0.4
+    fy = 0.3
+    ceil = fy + 3.3
+    slab = ceil + 0.3
+    top = slab + 3.0
+    b.box(BRICK, x0 - 0.05, -0.6, z0 - 0.05, x1 + 0.05, fy - 0.05, z1 + 0.05)
+    b.box(TILE_FLOOR, x0 + t, fy - 0.05, z0 + t, x1 - t, fy, z1 - t)
+    for i in range(2):
+        b.box(CONCRETE, -2.0, -0.3, z1, 2.0, 0.15 * (i + 1), z1 + 1.0 - i * 0.4)
+    win = lambda c, y0=fy + 0.9, y1=fy + 2.7: (c, 1.4, y0, y1)  # noqa: E731
+    up = lambda c: (c, 1.4, slab + 0.9, slab + 2.3)  # noqa: E731
+    front = [(0.0, 1.8, fy, fy + 2.5), win(-3.8), win(3.8), up(-3.8), up(0.0), up(3.8)]
+    back = [win(-3.0), win(3.0), up(-3.0), up(3.0)]
+    side = [win(-2.0), win(2.0), up(-2.0), up(2.0)]
+    for mat, a, bb in ((PLASTER, 0.0, 0.22), (WALL_IN, 0.22, t)):
+        wall(b, mat, "x", z1 - bb, z1 - a, x0 + a, x1 - a, fy - 0.05, top, front)
+        wall(b, mat, "x", z0 + a, z0 + bb, x0 + a, x1 - a, fy - 0.05, top, back)
+        wall(b, mat, "z", x0 + a, x0 + bb, z0 + bb, z1 - bb, fy - 0.05, top, side)
+        wall(b, mat, "z", x1 - bb, x1 - a, z0 + bb, z1 - bb, fy - 0.05, top, side)
+    for c, w, bot, tp in front[1:]:
+        window(b, "x", z1 - t / 2, c, w, bot, tp, t)
+    for c, w, bot, tp in back:
+        window(b, "x", z0 + t / 2, c, w, bot, tp, t)
+    for c, w, bot, tp in side:
+        window(b, "z", x0 + t / 2, c, w, bot, tp, t)
+        window(b, "z", x1 - t / 2, c, w, bot, tp, t)
+    # skleněné dveře, strop, patro (kanceláře – zavřené), římsa a valbová střecha jako sedlová
+    b.box(GLASS, -0.9, fy, z1 - t / 2 - 0.02, 0.9, fy + 2.5, z1 - t / 2 + 0.02)
+    b.box(FLOOR, x0 + t, ceil, z0 + t, x1 - t, slab, z1 - t)
+    b.box(CONCRETE, x0 - 0.15, slab - 0.15, z0 - 0.15, x1 + 0.15, slab + 0.05, z1 + 0.15)
+    pitch = 32.0
+    rise = (D / 2) * math.tan(math.radians(pitch))
+    gable = [(top, z0), (top, z1), (top + rise, 0.0)]
+    b.add(prism_x(gable, x0, x0 + t), PLASTER)
+    b.add(prism_x(gable, x1 - t, x1), PLASTER)
+    gable_roof(b, TILES, x0, x1, z0, z1, top, pitch, overhang=0.5)
+    # štít s názvem nad vchodem (název nese hra jako popisek)
+    b.box(dict(name="sign", color=(0.1, 0.16, 0.3), roughness=0.4), -3.2, fy + 2.75, z1, 3.2, fy + 3.25, z1 + 0.1)
+    # přepážka: pult přes celou šířku se sklem, průchod vpravo
+    zc = -0.6
+    b.box(TIMBER, x0 + t, fy, zc - 0.35, 3.4, fy + 1.1, zc + 0.35)
+    b.box(COUNTER, x0 + t, fy + 1.1, zc - 0.4, 3.4, fy + 1.15, zc + 0.45)
+    b.box(GLASS, x0 + t, fy + 1.15, zc - 0.02, 3.4, fy + 2.4, zc + 0.02)
+    for xw in (-3.0, -0.6, 1.8):
+        b.box(DARK_METAL, xw - 0.6, fy + 1.15, zc - 0.3, xw + 0.6, fy + 1.17, zc + 0.05)  # podložky přepážek
+        chair(b, xw, zc - 1.0, fy, 1)
+    # čekárna: lavice a stolek s letáky
+    sofa(b, x0 + t + 0.2, x0 + t + 2.6, z1 - t - 1.0, fy, facing=-1)
+    table(b, 3.6, 2.6, fy, w=1.2, d=0.7, h=0.5)
+    # trezor (ocelové dveře ve zdi) a kancelář vzadu
+    wall(b, WALL_IN, "z", -1.0, -0.84, z0 + t, zc - 0.4, fy, ceil, [(-2.6, 1.0, fy, fy + 2.1)])
+    b.box(DARK_METAL, x0 + t, fy, z0 + t, -1.0, ceil, z0 + t + 0.25)
+    b.box(STEEL, -3.6, fy + 0.1, z0 + t + 0.25, -2.2, fy + 2.1, z0 + t + 0.4)
+    b.box(STEEL, -2.05, fy + 1.0, z0 + t + 0.4, -1.95, fy + 1.2, z0 + t + 0.55)
+    table(b, 2.6, -3.2, fy, w=1.6, d=0.8)
+    chair(b, 2.6, -3.9, fy, 1)
+    chair(b, 2.6, -2.4, fy, -1)
+    for lx, lz in ((-3.0, 2.2), (2.0, 2.2), (-3.0, -3.0), (2.6, -3.0)):
+        ceiling_lamp(b, lx, lz, ceil)
+    b.save("bank")
+
+
+# ------------------------------------------------------------------ prodejna strojů
+def dealer():
+    """Prodejna a servis zemědělských strojů: hala 20 x 14 m (6 m), výloha, vrata servisu 4,5 m, kancelář, odstavná plocha."""
+    b = Builder()
+    W, D, H = 20.0, 14.0, 6.0
+    x0, x1, z0, z1 = -W / 2, W / 2, -D / 2, D / 2
+    t = 0.3
+    fy = 0.1
+    b.box(CONCRETE, x0, -0.6, z0, x1, fy, z1)
+    b.box(CONCRETE, x0 - 4.0, -0.6, z1, x1 + 4.0, fy - 0.02, z1 + 14.0)   # odstavná plocha se stroji před halou
+    front = [(-6.5, 5.0, fy + 0.5, fy + 4.2), (-1.5, 1.2, fy, fy + 2.3), (5.5, 4.6, fy, fy + 4.6)]
+    for mat, a, bb in ((BRICK, 0.0, 0.15), (WALL_IN, 0.15, t)):
+        wall(b, mat, "x", z1 - bb, z1 - a, x0 + a, x1 - a, fy, 1.2, front[:2] + [front[2]])
+        wall(b, mat, "x", z0 + a, z0 + bb, x0 + a, x1 - a, fy, 1.2)
+        wall(b, mat, "z", x0 + a, x0 + bb, z0 + bb, z1 - bb, fy, 1.2)
+        wall(b, mat, "z", x1 - bb, x1 - a, z0 + bb, z1 - bb, fy, 1.2)
+    for mat, a, bb in ((PLASTER, 0.0, 0.15), (WALL_IN, 0.15, t)):
+        wall(b, mat, "x", z1 - bb, z1 - a, x0 + a, x1 - a, 1.2, H, front)
+        wall(b, mat, "x", z0 + a, z0 + bb, x0 + a, x1 - a, 1.2, H, [(-4.0, 3.0, 2.5, 4.0), (4.0, 3.0, 2.5, 4.0)])
+        wall(b, mat, "z", x0 + a, x0 + bb, z0 + bb, z1 - bb, 1.2, H, [(0.0, 4.0, 2.5, 4.0)])
+        wall(b, mat, "z", x1 - bb, x1 - a, z0 + bb, z1 - bb, 1.2, H, [(0.0, 4.0, 2.5, 4.0)])
+    window(b, "x", z1 - t / 2, -6.5, 5.0, fy + 0.5, fy + 4.2, t)
+    for c in (-4.0, 4.0):
+        window(b, "x", z0 + t / 2, c, 3.0, 2.5, 4.0, t)
+    for xs in (x0, x1):
+        window(b, "z", xs + (t / 2 if xs < 0 else -t / 2), 0.0, 4.0, 2.5, 4.0, t)
+    b.box(GLASS, -2.1, fy, z1 - t / 2 - 0.02, -0.9, fy + 2.3, z1 - t / 2 + 0.02)
+    # nízká sedlová střecha z plechu
+    pitch = 12.0
+    rise = (D / 2) * math.tan(math.radians(pitch))
+    gable = [(H, z0), (H, z1), (H + rise, 0.0)]
+    b.add(prism_x(gable, x0, x0 + t), PLASTER)
+    b.add(prism_x(gable, x1 - t, x1), PLASTER)
+    gable_roof(b, dict(name="roof sheet", color=(0.32, 0.34, 0.36), roughness=0.45, metallic=0.6), x0, x1, z0, z1, H, pitch,
+               overhang=0.5, thick=0.12)
+    b.box(dict(name="sign", color=(0.62, 0.32, 0.08), roughness=0.4), -9.0, H - 1.3, z1, -2.0, H - 0.3, z1 + 0.12)
+    # kancelář prodeje (vlevo vzadu): příčky, pult, stůl
+    wall(b, WALL_IN, "x", -1.6, -1.45, x0 + t, -3.0, fy, 3.0, [(-6.0, 1.0, fy, fy + 2.1)])
+    wall(b, WALL_IN, "z", -3.15, -3.0, z0 + t, -1.45, fy, 3.0)
+    b.box(dict(name="office ceiling", color=(0.85, 0.85, 0.83), roughness=0.9), x0 + t, 3.0, z0 + t, -3.0, 3.12, -1.45)
+    b.box(TIMBER, -8.6, fy, 0.4, -4.0, fy + 1.05, 1.1)
+    b.box(COUNTER, -8.65, fy + 1.05, 0.35, -3.95, fy + 1.1, 1.15)
+    table(b, -6.5, -4.5, fy, w=1.6, d=0.8)
+    chair(b, -6.5, -5.2, fy, 1)
+    # servis: ponk, regál s díly, montážní jáma (obrubník)
+    b.box(TIMBER, 6.0, fy, z0 + t, 9.4, fy + 0.9, z0 + t + 0.8)
+    b.box(STEEL, 6.0, fy + 0.9, z0 + t, 9.4, fy + 0.95, z0 + t + 0.8)
+    for i in range(4):
+        b.box(STEEL, x1 - t - 0.6, fy + i * 0.7, -5.0, x1 - t, fy + i * 0.7 + 0.04, 1.0)
+    b.box(STEEL, x1 - t - 0.6, fy, -5.0, x1 - t - 0.55, fy + 2.4, -4.95)
+    b.box(STEEL, x1 - t - 0.6, fy, 0.95, x1 - t - 0.55, fy + 2.4, 1.0)
+    b.box(dict(name="yellow line", color=(0.85, 0.7, 0.1), roughness=0.6), 2.8, fy, -3.0, 8.2, fy + 0.02, -2.85)
+    for lx in (-6.0, 0.0, 6.0):
+        for lz in (-3.0, 3.0):
+            ceiling_lamp(b, lx, lz, H - 0.3)
+    b.save("dealer")
+
+
 def generate():
+    bank()
+    dealer()
     shop()
     farmhouse()
     barn()

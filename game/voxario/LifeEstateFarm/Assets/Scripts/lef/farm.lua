@@ -135,6 +135,58 @@ function M.Swing()
     return got, true
 end
 
+-- sečení strojem: pruh šířky width napříč směrem jízdy (fx, fz) v bodě (cx, cz); posečená hmota se sbírá
+-- a každých ~30 kg padá řádek do středu záběru (jako za diskovou sekačkou)
+M.machinePending = { kg = 0, x = 0, z = 0, n = 0 }
+function M.MowStrip(cx, cz, fx, fz, width, yaw)
+    local m = world.MeadowAt(cx, cz)
+    local lx, lz = -fz, fx
+    local got = 0
+    local steps = math.max(2, math.floor(width / CELL + 0.5))
+    for i = 0, steps - 1 do
+        local o = (i + 0.5) / steps * width - width / 2
+        local x, z = cx + lx * o, cz + lz * o
+        local mm = m or world.MeadowAt(x, z)
+        if mm then
+            local k, ccx, ccz = cellOf(mm, x, z)
+            if k and growthOf(mm, k) > 0.3 then
+                got = got + growthOf(mm, k)
+                mm.growth[k] = 0.12
+                applyCell(ccx, ccz, 0.12)
+            end
+        elseif world.grass then
+            _G.world.grass_cut(world.grass, x, z, 1.0, 0.2)
+        end
+    end
+    if got > 0 then
+        local p = M.machinePending
+        p.kg, p.x, p.z, p.n = p.kg + got, p.x + cx, p.z + cz, p.n + 1
+        if p.kg >= 30 then
+            M.SpawnSwath(p.x / p.n, p.z / p.n, yaw, p.kg, 0, 0)
+            M.machinePending = { kg = 0, x = 0, z = 0, n = 0 }
+        end
+    end
+    return got
+end
+
+function M.FlushMachine(yaw)
+    local p = M.machinePending
+    if p.kg > 0.5 then M.SpawnSwath(p.x / p.n, p.z / p.n, yaw, p.kg, 0, 0) end
+    M.machinePending = { kg = 0, x = 0, z = 0, n = 0 }
+end
+
+-- ------------------------------------------------------------------ nádoby na seno: kolečko a vleky
+-- vleky registruje lef/vehicles (M.Containers = function(x, z, r) -> {hay, grass, cap, name, Changed}?)
+function M.NearContainer(r, x, z)
+    if not x then x, _, z = player.Pos() end
+    if M.barrow and M.NearBarrow(r) then
+        return { box = M.barrow, cap = BARROW_CAP, name = "kolečka", Changed = M.UpdateBarrowFill }
+    end
+    if M.Containers then return M.Containers(x, z, r) end
+end
+
+local function containerLoad(c) return c.box.hay + c.box.grass end
+
 -- ------------------------------------------------------------------ kolečko
 function M.SpawnBarrow(x, z, yaw, hay, grass)
     local y = world.Height(x, z)
@@ -210,13 +262,16 @@ function M.Fork()
     local kind = s.dry >= 0.9 and s.wet < 0.2 and "hay" or "grass"
     local take = min(s.kg, 6)
     local where
-    if M.barrow and M.NearBarrow(4.0) then
-        local room = BARROW_CAP - M.BarrowLoad()
+    local c = M.NearContainer(4.0)
+    if c then
+        local room = c.cap - containerLoad(c)
         take = min(take, room)
-        if take <= 0.05 then return false, "Kolečko je plné (80 kg). Odvez ho do stodoly nebo do výkupny." end
-        M.barrow[kind] = M.barrow[kind] + take
-        M.UpdateBarrowFill()
-        where = "do kolečka"
+        if take <= 0.05 then
+            return false, string.format("Nádoba %s je plná (%.0f kg). Odvez ji do stodoly nebo do výkupny.", c.name, c.cap)
+        end
+        c.box[kind] = c.box[kind] + take
+        if c.Changed then c.Changed() end
+        where = "do " .. c.name
     else
         local room = CARRY - M.CarryKg()
         take = min(take, room)
@@ -242,10 +297,11 @@ function M.UnloadToBarn()
     local hay, grass = inventory.Count("hay"), inventory.Count("grass")
     inventory.Remove("hay", hay)
     inventory.Remove("grass", grass)
-    if M.barrow and M.NearBarrow(5) then
-        hay, grass = hay + M.barrow.hay, grass + M.barrow.grass
-        M.barrow.hay, M.barrow.grass = 0, 0
-        M.UpdateBarrowFill()
+    local c = M.NearContainer(9)
+    if c then
+        hay, grass = hay + c.box.hay, grass + c.box.grass
+        c.box.hay, c.box.grass = 0, 0
+        if c.Changed then c.Changed() end
     end
     M.barnHay = M.barnHay + hay
     M.barnGrass = M.barnGrass + grass

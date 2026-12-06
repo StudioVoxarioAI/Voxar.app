@@ -15,10 +15,11 @@ local function sell(kind, fromBarrow)
     local d = items.Defs[kind]
     local kg = inventory.Count(kind)
     inventory.Remove(kind, kg)
-    if fromBarrow and farm.barrow and farm.NearBarrow(9) then
-        kg = kg + farm.barrow[kind]
-        farm.barrow[kind] = 0
-        farm.UpdateBarrowFill()
+    local c = fromBarrow and farm.NearContainer(16)
+    if c then
+        kg = kg + c.box[kind]
+        c.box[kind] = 0
+        if c.Changed then c.Changed() end
     end
     if kg <= 0.01 then return end
     local pay = kg * d.sell
@@ -41,14 +42,15 @@ function M.Draw()
             if ui.tab("Výkup") then
                 local hay, grass = inventory.Count("hay"), inventory.Count("grass")
                 local bh, bg = 0, 0
-                if farm.barrow and farm.NearBarrow(9) then bh, bg = farm.barrow.hay, farm.barrow.grass end
+                local c = farm.NearContainer(16)
+                if c then bh, bg = c.box.hay, c.box.grass end
                 ui.text_wrapped("Seno vykupujeme za " .. items.Money(items.Defs.hay.sell) .. "/kg, čerstvou trávu za " ..
-                    items.Money(items.Defs.grass.sell) .. "/kg. Kolečko nech stát u vchodu.", DIM)
+                    items.Money(items.Defs.grass.sell) .. "/kg. Kolečko nebo vlek nech stát u vchodu.", DIM)
                 ui.spacing()
-                ui.label(string.format("Seno: %.1f kg v náruči, %.1f kg v kolečku", hay, bh), TEXT)
+                ui.label(string.format("Seno: %.1f kg v náruči, %.1f kg v kolečku / na vleku", hay, bh), TEXT)
                 if ui.button("Prodat seno (" .. items.Money((hay + bh) * items.Defs.hay.sell) .. ")", 420, 46) then sell("hay", true) end
                 ui.spacing()
-                ui.label(string.format("Tráva: %.1f kg v náruči, %.1f kg v kolečku", grass, bg), TEXT)
+                ui.label(string.format("Tráva: %.1f kg v náruči, %.1f kg v kolečku / na vleku", grass, bg), TEXT)
                 if ui.button("Prodat trávu (" .. items.Money((grass + bg) * items.Defs.grass.sell) .. ")", 420, 46) then sell("grass", true) end
                 ui.end_tab()
             end

@@ -9,6 +9,8 @@ M.Defs = {
                   desc = "Nabírání sena a trávy z řádků. U kolečka nakládají rovnou do něj." },
     wheelbarrow = { name = "Kolečko", kind = "tool", stack = 1, price = 80,
                     desc = "Stojí v kůlně. [E] u kolečka = vzít / položit. Uveze až 80 kg sena." },
+    rope = { name = "Tažné lano", kind = "tool", stack = 1, price = 45,
+             desc = "Ocelové lano 7 m. Ve stroji stiskni H u uvízlého stroje – traktor ho vytáhne z bláta." },
     hay = { name = "Seno", kind = "crop", unit = "kg", stack = 25, price = 0.18, sell = 0.14,
             desc = "Suchá tráva. Prodej ve výkupně nebo krmivo pro zvířata." },
     grass = { name = "Čerstvá tráva", kind = "crop", unit = "kg", stack = 25, price = 0.06, sell = 0.04,
@@ -33,8 +35,12 @@ M.Shop = { "bread", "sausage", "apple", "sandwich", "chips", "water", "cola", "c
 function M.Name(id) return (M.Defs[id] or {}).name or id end
 
 function M.Money(v)
-    local s = string.format("%.2f", v or 0):gsub("%.", ",")
-    return s .. " €"
+    v = v or 0
+    local neg = v < 0
+    local s = string.format("%.2f", math.abs(v))
+    local int, frac = s:match("^(%d+)%.(%d+)$")
+    int = int:reverse():gsub("(%d%d%d)", "%1 "):reverse():gsub("^ ", "")
+    return (neg and "−" or "") .. int .. "," .. frac .. " €"
 end
 
 return M

@@ -140,6 +140,29 @@ function M.Build()
     M.built = true
 end
 
+-- povrch pod bodem (mapa po 4 m z generátoru): "g" louka, "b" hlína / bláto, "s" štěrk, "p" pole, "r" silnice
+function M.GroundType(x, z)
+    local road = L.road
+    if road then
+        for i = 1, #road - 1 do
+            local ax, az, bx, bz = road[i][1], road[i][2], road[i + 1][1], road[i + 1][2]
+            if x >= math.min(ax, bx) - 6 and x <= math.max(ax, bx) + 6 then
+                local vx, vz = bx - ax, bz - az
+                local t = math.max(0, math.min(1, ((x - ax) * vx + (z - az) * vz) / (vx * vx + vz * vz)))
+                local dx, dz = x - (ax + vx * t), z - (az + vz * t)
+                if dx * dx + dz * dz < 3.6 * 3.6 then return "r" end
+            end
+        end
+    end
+    local g = L.ground
+    if not g then return "g" end
+    local col = math.floor((x - g.origin[1]) / g.cell)
+    local row = math.floor((z - g.origin[2]) / g.cell)
+    local r = g.rows[row + 1]
+    if not r or col < 0 or col >= #r then return "g" end
+    return r:sub(col + 1, col + 1)
+end
+
 -- louka, ve které bod leží
 function M.MeadowAt(x, z)
     for _, m in ipairs(L.meadows) do

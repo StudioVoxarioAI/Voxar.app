@@ -36,6 +36,10 @@ LAYOUT = {
         {"id": "shed", "model": "Models/farm/shed.glb", "x": 26.0, "z": -14.0, "yaw": 0.0, "r": 5.5, "name": "Kůlna"},
         {"id": "shop", "model": "Models/farm/shop.glb", "x": 150.0, "z": 92.0, "yaw": 180.0, "r": 10.0,
          "name": "Výkupna a smíšené zboží"},
+        {"id": "dealer", "model": "Models/farm/dealer.glb", "x": 214.0, "z": 104.0, "yaw": 180.0, "r": 16.0,
+         "name": "Zemědělské stroje – prodej a servis"},
+        {"id": "bank", "model": "Models/farm/bank.glb", "x": 104.0, "z": 96.0, "yaw": 180.0, "r": 8.5,
+         "name": "Venkovská banka"},
     ],
     # louky na sečení (obdélníky x0, z0, x1, z1) a pastvina
     "meadows": [
@@ -186,6 +190,9 @@ def main():
         for r in L["fields"]:
             if r[0] - 6 < x < r[2] + 6 and r[1] - 6 < z < r[3] + 6:
                 return False
+        for b in L["buildings"]:
+            if math.hypot(x - b["x"], z - b["z"]) < b["r"] + 14:
+                return False
         return True
 
     def sample(a, x, z):
@@ -210,6 +217,13 @@ def main():
             trees.append(["tree_%d" % (zz % 3), sx, float(zz), float((zz * 37) % 360), 1.25])
     trees += [["tree_1", -18.0, 16.0, 40.0, 1.6], ["tree_2", 16.0, 18.0, 200.0, 1.4], ["tree_0", 32.0, 12.0, 120.0, 1.5]]
     L["trees"] = trees
+    # mapa povrchů pro hru (trakce, bláto): převládající vrstva po 4 m ve středu mapy 2 x 2 km,
+    # řádek = z, znak: g louka, b hlína/bláto, s štěrk, p pole
+    half = 1024.0
+    i0 = int(round((-half / SIZE + 0.5) * (RES - 1)))
+    i1 = int(round((half / SIZE + 0.5) * (RES - 1)))
+    dom = np.argmax(np.stack(W, -1), -1)[i0:i1:2, i0:i1:2]
+    L["ground"] = {"origin": [-half, -half], "cell": 4.0, "rows": ["".join("gbsp"[v] for v in row) for row in dom]}
     (OUT / "layout.json").write_text(json.dumps(L, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"výšková mapa {RES} px, {len(trees)} stromů, výška {h.min():.1f} .. {h.max():.1f} m")
 
