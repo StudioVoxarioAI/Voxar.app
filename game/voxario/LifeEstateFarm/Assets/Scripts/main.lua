@@ -324,7 +324,15 @@ local function Selftest()
         G.money = 200000
         for _, kind in ipairs(dealer.CARS) do dealer.Buy(kind) end
         timer.sleep(2.0)
+        local onlyKind = game.env("LEF_CAR")
         for _, v in ipairs(vehicles.list) do
+          if not onlyKind or onlyKind == v.kind then
+            -- auto na volné místo na příjezdu (ostatní stojí na ploše), po záběrech zpět
+            local ox, oz, oyaw = v.x, v.z, v.yaw
+            local sx, sz = world.ToWorld("dealer", 0, 30)
+            v.x, v.z, v.yaw = sx, sz, 90
+            vehicles.Place(v)
+            timer.sleep(0.3)
             local fx, fz = math.sin(math.rad(v.yaw)), math.cos(math.rad(v.yaw))
             local lx, lz = -fz, fx
             -- tři čtvrtě zepředu (osa jízdy = yaw) a z boku
@@ -332,7 +340,16 @@ local function Selftest()
             lookFrom(cx, world.Height(cx, cz) + 1.7, cz, v.x, v.y + 0.7, v.z); timer.sleep(1.5); shot("car-" .. v.kind .. "-predek")
             cx, cz = v.x + lx * 6.5, v.z + lz * 6.5
             lookFrom(cx, world.Height(cx, cz) + 1.4, cz, v.x, v.y + 0.7, v.z); timer.sleep(1.2); shot("car-" .. v.kind .. "-bok")
-            -- ostatní auta schovat z dalších záběrů nejde (stojí vedle sebe) – ponechat
+            -- zezadu a detail přídě (kontrola, že na masce není žádný znak)
+            cx, cz = v.x - fx * 6.0 - lx * 3.0, v.z - fz * 6.0 - lz * 3.0
+            lookFrom(cx, world.Height(cx, cz) + 1.6, cz, v.x, v.y + 0.7, v.z); timer.sleep(1.2); shot("car-" .. v.kind .. "-zad")
+            local fr = v.k.front or (v.k.length or 3.4) / 2
+            cx, cz = v.x + fx * (fr + 1.6), v.z + fz * (fr + 1.6)
+            lookFrom(cx, world.Height(cx, cz) + 0.9, cz, v.x + fx * fr, v.y + 0.6, v.z + fz * fr); timer.sleep(1.2)
+            shot("car-" .. v.kind .. "-maska")
+            v.x, v.z, v.yaw = ox, oz, oyaw
+            vehicles.Place(v)
+          end
         end
         game.log("SELFTEST auta hotovo")
         game.quit()

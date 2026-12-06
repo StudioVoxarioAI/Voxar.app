@@ -25,11 +25,15 @@ M.Kinds = {
                 tows = { trailer = true, mower = true, car_trailer = true } },
     trailer = { name = "Vlek na seno", model = "Models/machines/trailer.glb", fit = 1.71, yawFix = 90, length = 6.0, width = 1.85,
                 drawbar = 4.1, mass = 1400, cap = 1500, price = 2200, fillY = 1.12, fillScale = { 1.4, 1.6 } },
-    -- osobní a užitková auta (bez značek); hatchback tvarem odpovídá levnému městskému autu (typ Sandero)
-    hatchback = { eye = 1.22, name = "Městský hatchback", short = "auta", model = "Models/machines/hatchback.glb", fit = 1.96, yawFix = 90,
-                  length = 4.1, width = 1.75, wheelbase = 2.6, rear = 2.15, front = 2.0, seat = { -0.1, 1.0 }, maxSpeed = 41,
+    -- osobní a užitková auta (bez značek); hatchback tvarem podle běžného levného evropského supermini (typ Sandero III)
+    hatchback = { eye = 1.22, name = "Městský hatchback", short = "auta", model = "Models/machines/hatchback.glb", fit = 1.45, yawFix = 90,
+                  length = 4.1, width = 1.75, wheelbase = 2.6, rear = 2.15, front = 2.0, seat = { -0.1, 0.95 }, maxSpeed = 41,
                   reverse = 6, accel = 3.4, brake = 8.0, power = 1.0, mass = 1150, drive = true, offroad = 0.45, car = true,
                   price = 13900, tows = { car_trailer = true } },
+    crossover = { eye = 1.3, name = "Malý crossover", short = "auta", model = "Models/machines/crossover.glb", fit = 1.85, yawFix = 90,
+                  length = 4.1, width = 1.75, wheelbase = 2.6, rear = 2.15, front = 2.0, seat = { -0.1, 1.0 }, maxSpeed = 41,
+                  reverse = 6, accel = 3.4, brake = 8.0, power = 1.0, mass = 1150, drive = true, offroad = 0.55, car = true,
+                  price = 15900, tows = { car_trailer = true } },
     estate = { eye = 1.18, name = "Rodinné kombi", short = "auta", model = "Models/machines/estate.glb", fit = 1.55, yawFix = 90, length = 4.6,
                width = 1.8, wheelbase = 2.7, rear = 2.4, front = 2.2, seat = { -0.1, 1.0 }, maxSpeed = 44, reverse = 6, accel = 3.3,
                brake = 8.0, power = 1.0, mass = 1350, drive = true, offroad = 0.4, car = true, price = 18500,

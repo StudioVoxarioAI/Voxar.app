@@ -22,7 +22,9 @@ want trailer && gen trailer "Two-axle farm hay trailer, flat wooden deck with lo
 want mower && gen mower "Tractor mounted rotary disc mower attachment, orange painted steel cover over cutting discs, 2.4 m wide, three-point hitch frame, full object" &
 wait
 CAR="realistic proportions, clean body without any emblem, plain grille, plain wheel hubs, blank license plates"
-want hatchback && gen hatchback "Modern compact five-door budget hatchback city car, 4.1 m long, tall roofline, short bonnet, black roof rails, black plastic wheel arches, horizontal grille, metallic silver-grey paint, steel wheels, $CAR" &
+want crossover && gen crossover "Modern compact five-door budget hatchback city car, 4.1 m long, tall roofline, short bonnet, black roof rails, black plastic wheel arches, horizontal grille, metallic silver-grey paint, steel wheels, $CAR" &
+# hatchback tvarem podle běžné (ne Stepway) třetí generace levného evropského supermini, bez značky
+want hatchback && gen hatchback "Modern European supermini five-door hatchback, 4.09 m long, 1.85 m wide, 1.50 m high, low smooth roof without roof rails, roof gently sloping down to a short rear hatch with integrated spoiler, body-colour front and rear bumpers, no plastic cladding, slim horizontal LED headlights with a Y-shaped daytime running light signature, a thin horizontal chrome-accented grille band joining the two headlights, wide trapezoid lower air intake, strong straight horizontal shoulder crease along the whole side, pronounced wheel arches, rear LED tail lights with Y-shaped graphics stretching horizontally toward the tailgate, black door mirrors, 16-inch dark grey alloy wheels, low ride height, metallic light grey-blue paint, $CAR" &
 want estate && gen estate "Practical five-door estate station wagon family car, 4.6 m long, long flat roof, large rear window, dark blue paint, alloy wheels, $CAR" &
 want suv && gen suv "Compact five-door SUV crossover, 4.3 m long, raised ground clearance, black plastic cladding on wheel arches and bumpers, roof rails, orange-brown metallic paint, $CAR" &
 wait

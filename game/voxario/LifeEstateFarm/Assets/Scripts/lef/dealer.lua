@@ -10,14 +10,15 @@ local ACCENT, TEXT, DIM = "#e9c46a", "#f1ede2", "#a9b3a3"
 M.SELL_BACK = 0.6
 M.TOW_PRICE = 140
 M.ORDER = { "tractor", "trailer", "mower" }
-M.CARS = { "hatchback", "estate", "suv", "pickup", "van", "car_trailer" }
+M.CARS = { "hatchback", "crossover", "estate", "suv", "pickup", "van", "car_trailer" }
 M.INFO = {
     tractor = "Kolový traktor 45 k s kabinou. Tahá vlek a žací stroj, na laně vytáhne uvízlý stroj. Na mokrém poli a v hlíně " ..
               "prokluzuje – jezdi po cestách, nebo počkej, až půda vyschne.",
     trailer = "Dvounápravový vlek na seno, nosnost 1 500 kg. Nakládá se vidlemi z řádků, vykládá ve stodole nebo prodává ve výkupně.",
     mower = "Nesený diskový žací stroj, záběr 2,4 m. Zapoj ho za traktor (H), spusť (L) a jeď pomalu po louce.",
-    hatchback = "Levné a praktické městské auto s vysokou střechou, 5 dveří, tažné zařízení. Po silnici rychlé, " ..
+    hatchback = "Levné a praktické městské auto, 5 dveří, velký kufr a tažné zařízení. Po silnici rychlé, " ..
                 "mimo cestu jen opatrně – na mokré louce uvízne.",
+    crossover = "Malý crossover s vyšší světlostí, plastovými lemy a střešními ližinami. Polní cestu zvládne lépe než hatchback.",
     estate = "Prostorné rodinné kombi s velkým kufrem a tažným zařízením. Nejpohodlnější na dlouhé cesty do města.",
     suv = "Kompaktní SUV s pohonem všech kol a vyšší světlostí. Zvládne polní cesty i suchou louku.",
     pickup = "Pick-up 4x4 s dvojkabinou a korbou na 900 kg sena. Utáhne i vlek na seno za traktor.",
@@ -28,7 +29,8 @@ M.INFO = {
 function M.Bind(getMoney, addMoney, log) M.getMoney, M.addMoney, M.log = getMoney, addMoney, log end
 
 -- volné místo na odstavné ploše před halou (místní souřadnice prodejny, řada strojů vedle sebe)
-local SLOTS = { { -9, 15 }, { -3, 15 }, { 3, 15 }, { 9, 15 }, { -9, 9.5 }, { 9, 9.5 } }
+local SLOTS = { { -9, 15 }, { -3, 15 }, { 3, 15 }, { 9, 15 }, { -9, 9.5 }, { -3, 9.5 }, { 3, 9.5 }, { 9, 9.5 },
+                { -12, 20.5 }, { -4, 20.5 }, { 4, 20.5 }, { 12, 20.5 } }
 function M.FreeSpot()
     for _, s in ipairs(SLOTS) do
         local x, z, b = world.ToWorld("dealer", s[1], s[2])
