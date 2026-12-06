@@ -1,0 +1,135 @@
+name: Life Estate Farm
+
+# Farmářský simulátor Life Estate Farm (game/voxario/LifeEstateFarm) na Voxario Studio Engine (≥ 1.42):
+#   * samotest na Linuxu (software Vulkan): menu, tvorba postavy, statek, sekání, seno, obchod, uložení
+#   * sestavení pro Windows a nahrání do bucketu game-updates/unity/life-estate-farm/<verze>/
+#     + unity/latest-life-estate-farm.json (StudioVoxario Connect, přístup game_can_play('life-estate-farm'))
+# Secrets: VOXARIO_ENGINE_TOKEN (čtení release enginu), SUPABASE_SERVICE_ROLE_KEY (zápis do bucketu)
+
+on:
+  push:
+    paths:
+      - 'game/voxario/LifeEstateFarm/**'
+      - '.github/workflows/life-estate-farm-game.yml'
+  workflow_dispatch:
+    inputs:
+      engine_tag:
+        description: 'Tag release enginu'
+        required: false
+        default: 'v1.42.0'
+      version:
+        description: 'Verze hry (prázdné = 0.1.0-dev.<číslo běhu>)'
+        required: false
+        default: ''
+      publish:
+        description: 'Nahrát hru pro Connect (unity/latest-life-estate-farm.json)'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: life-estate-farm-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ENGINE_REPO: StudioVoxarioAI/Voxario-Studio-Engine
+  PROJECT: game/voxario/LifeEstateFarm
+  ENGINE_TAG: ${{ inputs.engine_tag || 'v1.42.0' }}
+
+jobs:
+  selftest:
+    name: Samotest (Linux, software Vulkan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verze
+        id: ver
+        run: |
+          v="${{ inputs.version }}"
+          [ -n "$v" ] || v="0.1.0-dev.${{ github.run_number }}"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Stáhnout Voxario Studio (Linux)
+        env:
+          GH_TOKEN: ${{ secrets.VOXARIO_ENGINE_TOKEN }}
+        run: |
+          gh release download "$ENGINE_TAG" --repo "$ENGINE_REPO" --pattern "voxario-studio-${ENGINE_TAG#v}-linux-x86_64.tar.gz" -D "$RUNNER_TEMP/engine"
+          tar -xzf "$RUNNER_TEMP"/engine/*.tar.gz -C "$RUNNER_TEMP/engine"
+      - name: Závislosti
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 xvfb libxrandr2 libxinerama1 libxcursor1 libxi6 libxkbcommon0
+      - name: Kontrola hry (engine ≥ 1.34, učící se kontrola skriptů a souborů)
+        run: |
+          editor="$(find "$RUNNER_TEMP/engine" -maxdepth 6 -type f -name VoxarioEditor | head -n 1)"
+          if [ -z "$editor" ]; then echo "VoxarioEditor v balíčku enginu není – kontrola přeskočena"; exit 0; fi
+          set +e
+          "$editor" --check-game "$PROJECT" --prompt "$GITHUB_WORKSPACE/claude-prompt.md"
+          code=$?
+          set -e
+          if [ "$code" != "0" ]; then
+            echo "::error::Kontrola hry našla chyby – zadání pro Clauda:"
+            cat "$GITHUB_WORKSPACE/claude-prompt.md"
+            exit 1
+          fi
+      - name: Složit hru (Linux)
+        run: $PROJECT/tools/package-game.sh "$RUNNER_TEMP/engine" "$RUNNER_TEMP/game" "${{ steps.ver.outputs.version }}"
+      - name: Samotest (hra)
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP"
+          VOXARIO_SELFTEST_ONLY=game VOXARIO_NO_AUDIO=1 timeout 900 xvfb-run -a -s "-screen 0 1600x900x24" ./game/LifeEstateFarm --selftest "$GITHUB_WORKSPACE/selftest" 2>&1 | tee "$GITHUB_WORKSPACE/player.log"
+          cd "$GITHUB_WORKSPACE"
+          if grep -E "Script error|disabled after repeated errors" player.log; then echo "::error::Chyba skriptu"; exit 1; fi
+          grep -q "SELFTEST hotovo" player.log || { echo "::error::Samotest nedoběhl"; exit 1; }
+          echo "Záběrů: $(ls selftest/*.png | wc -l)"
+
+  publish:
+    name: Hra pro Windows + Connect
+    needs: selftest
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stáhnout Voxario Studio (Windows)
+        env:
+          GH_TOKEN: ${{ secrets.VOXARIO_ENGINE_TOKEN }}
+        run: |
+          gh release download "$ENGINE_TAG" --repo "$ENGINE_REPO" --pattern "VoxarioStudio-${ENGINE_TAG#v}-win64-portable.zip" -D "$RUNNER_TEMP/engine"
+          unzip -q "$RUNNER_TEMP"/engine/*.zip -d "$RUNNER_TEMP/engine"
+      - name: Složit hru (Windows) a manifest
+        run: |
+          v="${{ needs.selftest.outputs.version }}"
+          $PROJECT/tools/package-game.sh "$RUNNER_TEMP/engine" "$RUNNER_TEMP/LifeEstateFarm" "$v"
+          test -f "$RUNNER_TEMP/LifeEstateFarm/LifeEstateFarm.exe"
+          node game/unity/make-manifest.cjs "$RUNNER_TEMP/LifeEstateFarm" "$RUNNER_TEMP/updates" "$v" latest-life-estate-farm.json life-estate-farm/
+      - name: Nahrát do game-updates/unity/life-estate-farm/
+        env:
+          SUPABASE_URL: https://rioexuvgvmdwvidfakxy.supabase.co
+          KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then echo "::error::Chybí secret SUPABASE_SERVICE_ROLE_KEY"; exit 1; fi
+          AUTH=()
+          if [[ "$KEY" == *.*.* ]]; then AUTH=(-H "Authorization: Bearer $KEY"); fi
+          upload() {
+            local file="$1" type="${2:-application/octet-stream}"
+            for attempt in 1 2 3 4 5; do
+              code=$(curl -s -o /tmp/resp -w "%{http_code}" -X POST "$SUPABASE_URL/storage/v1/object/game-updates/unity/$file" \
+                -H "apikey: $KEY" "${AUTH[@]}" -H "x-upsert: true" -H "Content-Type: $type" -H "Cache-Control: max-age=60" \
+                --data-binary "@$file")
+              [ "$code" = "200" ] && return 0
+              echo "HTTP $code pro $file (pokus $attempt): $(head -c 200 /tmp/resp)"
+              sleep $((attempt * 4))
+            done
+            return 1
+          }
+          cd "$RUNNER_TEMP/updates"
+          find . -type f ! -name latest-life-estate-farm.json | sed 's|^\./||' | while read -r f; do upload "$f" || exit 1; done
+          upload latest-life-estate-farm.json application/json
+          echo "Life Estate Farm ${{ needs.selftest.outputs.version }}"
