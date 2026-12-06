@@ -88,6 +88,14 @@ jobs:
           if grep -E "Script error|disabled after repeated errors" player.log; then echo "::error::Chyba skriptu"; exit 1; fi
           grep -q "SELFTEST hotovo" player.log || { echo "::error::Samotest nedoběhl"; exit 1; }
           echo "Záběrů: $(ls selftest/*.png | wc -l)"
+      - name: Samotest (zvířata a pes)
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP"
+          VOXARIO_SELFTEST_ONLY=animals VOXARIO_NO_AUDIO=1 timeout 1200 xvfb-run -a -s "-screen 0 1600x900x24" ./game/LifeEstateFarm --selftest "$GITHUB_WORKSPACE/selftest" 2>&1 | tee "$GITHUB_WORKSPACE/animals.log"
+          cd "$GITHUB_WORKSPACE"
+          if grep -E "Script error|disabled after repeated errors" animals.log; then echo "::error::Chyba skriptu"; exit 1; fi
+          grep -q "SELFTEST hotovo" animals.log || { echo "::error::Samotest zvířat nedoběhl"; exit 1; }
 
   publish:
     name: Hra pro Windows + Connect

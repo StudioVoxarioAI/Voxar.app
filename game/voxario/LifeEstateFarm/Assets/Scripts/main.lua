@@ -365,7 +365,7 @@ local function Selftest()
         return
     end
     -- etapa 4: zvířata ve výběhu, pes u hráče, dojení, obchod se zvířaty (VOXARIO_SELFTEST_ONLY=animals)
-    if only == "animals" or only == "game" then
+    if only == "animals" then   -- v CI samostatný krok (po návratu do menu se software Vulkan extrémně zpomalí)
         settings.set("lef.save.selftest", nil)
         G.StartGame({ id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" })
         G.noLook, G.freeCam = true, true
