@@ -43,7 +43,7 @@ jobs:
   selftest:
     name: Samotest (Linux, software Vulkan)
     runs-on: ubuntu-24.04
-    timeout-minutes: 135
+    timeout-minutes: 150
     outputs:
       version: ${{ steps.ver.outputs.version }}
     steps:
@@ -122,6 +122,16 @@ jobs:
           if grep -E "Script error|disabled after repeated errors" town.log; then echo "::error::Chyba skriptu"; exit 1; fi
           grep -q "SELFTEST hotovo" town.log || { echo "::error::Samotest města nedoběhl"; exit 1; }
           grep -q "SELFTEST pumpa: nádrž 70 / 70" town.log || { echo "::error::Tankování nefunguje"; exit 1; }
+      - name: Samotest (pole – orba, setí, růst, kombajn, výkup obilí)
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP"
+          VOXARIO_SELFTEST_ONLY=fields VOXARIO_NO_AUDIO=1 timeout 1200 xvfb-run -a -s "-screen 0 1600x900x24" ./game/LifeEstateFarm --selftest "$GITHUB_WORKSPACE/selftest" 2>&1 | tee "$GITHUB_WORKSPACE/fields.log"
+          cd "$GITHUB_WORKSPACE"
+          if grep -E "Script error|disabled after repeated errors" fields.log; then echo "::error::Chyba skriptu"; exit 1; fi
+          grep -q "SELFTEST hotovo" fields.log || { echo "::error::Samotest polí nedoběhl"; exit 1; }
+          grep -q "SELFTEST růst: .* zralé true" fields.log || { echo "::error::Obilí nedozrálo"; exit 1; }
+          grep -q "SELFTEST uložení polí: true" fields.log || { echo "::error::Uložení polí nefunguje"; exit 1; }
       - name: Samotest (hra s přítelem – dvě instance)
         run: |
           cd "$RUNNER_TEMP"

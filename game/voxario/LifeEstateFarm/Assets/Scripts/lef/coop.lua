@@ -11,6 +11,7 @@ local animals = require("lef.animals")
 local inventory = require("lef.inventory")
 local items = require("lef.items")
 local creator = require("lef.creator")
+local crops = require("lef.crops")
 
 local M = { role = nil, port = 27016, players = {}, chat = {}, chatOpen = false, chatText = "", addr = "", status = nil,
             cuts = {}, sendT = 0, stateT = 0, swathT = 0, animT = 0, me = 0 }
@@ -69,7 +70,12 @@ local function installHooks()
     end
     vehicles.OnLoad = function(v)
         if applying or not M.Active() or not v.uid then return end
-        send({ t = "vload", u = v.uid, hay = r1(v.hay), grass = r1(v.grass) })
+        send({ t = "vload", u = v.uid, hay = r1(v.hay), grass = r1(v.grass), grain = r1(v.grain), gk = v.grainKind })
+    end
+    -- pole: spoluhráč posílá práci strojů hostiteli (ten ji provede a rozešle stav parcel)
+    crops.OnWork = function(work, x, z, fx, fz, width, crop)
+        if M.role ~= "client" then return end
+        send({ t = "crw", w = work, x = r1(x), z = r1(z), fx = r1(fx), fz = r1(fz), wd = width, crop = crop, from = M.me })
     end
     animals.net = nil
 end
@@ -77,6 +83,7 @@ end
 local function clearHooks()
     animals.net = nil
     animals.remote = false
+    crops.remote = false
 end
 
 -- ------------------------------------------------------------------ vzdálení hráči (postavy)
@@ -257,7 +264,7 @@ function M.Snapshot()
     local hx, _, hz = player.Pos()
     return { v = VERSION, money = G.money, day = G.day, tod = e.time_of_day or 8, snow = w.snow_cover or 0, wet = w.wetness or 0,
              weather = G.lastWeather, clouds = G.lastClouds, farm = farm.Serialize(), vehicles = vehicles.Serialize(),
-             animals = animals.Serialize(), players = list, hx = r1(hx), hz = r1(hz) }
+             animals = animals.Serialize(), crops = crops.Serialize(), players = list, hx = r1(hx), hz = r1(hz) }
 end
 
 local function economy()
@@ -305,7 +312,7 @@ local function applyShared(m, from)
         if not vehicles.ByUid(m.u) and vehicles.Kinds[m.kind] then vehicles.Spawn(m.kind, m.x, m.z, m.yaw, { uid = m.u }) end
     elseif t == "vload" then
         local v = vehicles.ByUid(m.u)
-        if v then v.hay, v.grass = m.hay, m.grass; vehicles.UpdateLoad(v) end
+        if v then v.hay, v.grass, v.grain, v.grainKind = m.hay, m.grass, m.grain or 0, m.gk; vehicles.UpdateLoad(v) end
     elseif t == "vfree" then
         local v = vehicles.ByUid(m.u)
         if v and v.owner == from then v.owner = nil end
@@ -352,6 +359,11 @@ local function hostMessage(from, m)
         applyShared(m, from)
         applying = false
         relay(m, from)
+    elseif m.t == "crw" then
+        if m.w == "plough" or m.w == "sow" or m.w == "harvest" then
+            crops.Work(m.w, tonumber(m.x) or 0, tonumber(m.z) or 0, tonumber(m.fx) or 0, tonumber(m.fz) or 1,
+                min(6, tonumber(m.wd) or 3), { crop = crops.CROPS[m.crop or ""] and m.crop or nil, day = G.day })
+        end
     elseif m.t == "delta" then
         -- peníze a stodola: klient posílá rozdíly, host je sečte a rozešle výsledek
         G.money = max(0, G.money + (tonumber(m.money) or 0))
@@ -457,6 +469,8 @@ local function clientMessage(m)
             end
             animals.ApplyNet(m.an, m.fed)
         end
+    elseif m.t == "crsync" then
+        crops.ApplyNet(m.c)
     elseif m.t == "swsync" then
         for _, e in ipairs(m.s or {}) do
             local s = farm.SwathByUid(e[1])
@@ -546,6 +560,11 @@ function M.Update(dt)
         local key = table.concat({ eco.money, eco.hay, eco.grass, eco.fed or 0 }, "/")
         if key ~= M.ecoKey then M.ecoKey = key; send(eco) end
         if M.stateT <= 0 then M.stateT = 1.0; send(hostState()) end
+        M.cropT = (M.cropT or 0) - dt
+        if M.cropT <= 0 and crops.version ~= M.cropV then
+            M.cropT, M.cropV = 1.5, crops.version
+            send({ t = "crsync", c = crops.Serialize() })
+        end
         M.swathT = M.swathT - dt
         if M.swathT <= 0 then M.swathT = 10; send(swathSync()) end
     end

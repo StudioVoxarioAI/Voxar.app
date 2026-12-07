@@ -1,9 +1,10 @@
 -- Venkovská banka: spořicí účet (úrok denně), úvěr na stroje (úrok denně, splácení kdykoli), výpis pohybů.
 -- Úroky se připisují s každým novým herním dnem (lef/main volá M.NewDay).
 local items = require("lef.items")
+local crops = require("lef.crops")
 local M = { open = false, savings = 0, loan = 0, history = {}, tab = 1 }
 local ACCENT, TEXT, DIM = "#e9c46a", "#f1ede2", "#a9b3a3"
-M.LOAN_LIMIT = 20000       -- € nejvyšší úvěr
+M.LOAN_LIMIT = 50000       -- € nejvyšší úvěr
 M.LOAN_RATE = 0.0015       -- denně (asi 0,15 % za herní den)
 M.SAVE_RATE = 0.0002       -- denně
 
@@ -117,6 +118,10 @@ function M.Draw()
                 ui.spacing()
                 ui.label("Vybrat", TEXT)
                 amountButtons("w", function(a) M.Withdraw(a == "all" and M.savings or a) end, { 100, 500, 2000, "all" })
+                ui.end_tab()
+            end
+            if ui.tab("Pozemky") then
+                crops.DrawBankTab(type(M.day) == "function" and M.day() or 1)
                 ui.end_tab()
             end
             if ui.tab("Výpis") then

@@ -9,13 +9,18 @@ local M = { open = false }
 local ACCENT, TEXT, DIM = "#e9c46a", "#f1ede2", "#a9b3a3"
 M.SELL_BACK = 0.6
 M.TOW_PRICE = 140
-M.ORDER = { "tractor", "trailer", "mower" }
+M.ORDER = { "tractor", "trailer", "mower", "plough", "seeder", "combine" }
 M.CARS = { "hatchback", "crossover", "estate", "suv", "pickup", "van", "car_trailer" }
 M.INFO = {
     tractor = "Kolový traktor 45 k s kabinou. Tahá vlek a žací stroj, na laně vytáhne uvízlý stroj. Na mokrém poli a v hlíně " ..
               "prokluzuje – jezdi po cestách, nebo počkej, až půda vyschne.",
     trailer = "Dvounápravový vlek na seno, nosnost 1 500 kg. Nakládá se vidlemi z řádků, vykládá ve stodole nebo prodává ve výkupně.",
     mower = "Nesený diskový žací stroj, záběr 2,4 m. Zapoj ho za traktor (H), spusť (L) a jeď pomalu po louce.",
+    plough = "Nesený otočný pluh, pět radlic, záběr 3 m. Zapoj za traktor (H), na vlastním poli spusť (L) a jeď do 11 km/h. " ..
+             "Zorané pole se pak oseje secím strojem.",
+    seeder = "Nesený secí stroj, záběr 3,6 m. Osivo (C) vybereš v traktoru, platí se při setí. Seje jen na zorané pole a jen v čas setí.",
+    combine = "Samojízdný kombajn s obilní lištou 4,5 m a zásobníkem 6 t. L spustí lištu, U přesype obilí na vlek, " ..
+              "u výkupny ho rovnou prodá. Bez kombajnu si sklizeň objednáš v bance u firmy (vezme 25 %).",
     hatchback = "Levné a praktické městské auto, 5 dveří, velký kufr a tažné zařízení. Po silnici rychlé, " ..
                 "mimo cestu jen opatrně – na mokré louce uvízne.",
     crossover = "Malý crossover s vyšší světlostí, plastovými lemy a střešními ližinami. Polní cestu zvládne lépe než hatchback.",
@@ -56,7 +61,8 @@ end
 
 function M.Sell(v)
     if vehicles.driving == v then M.log("Nejdřív vystup."); return end
-    if v.towedBy then v.towedBy.hitch = nil; if v.towedBy.mower == v then v.towedBy.mower = nil end end
+    if v.towedBy then v.towedBy.hitch = nil; if v.towedBy.mower == v then v.towedBy.mower = nil end
+        if v.towedBy.implement == v then v.towedBy.implement = nil end end
     if v.hitch then v.hitch.towedBy = nil end
     if v.towing then vehicles.DetachRope(v) end
     if v.towBy then vehicles.DetachRope(v.towBy) end

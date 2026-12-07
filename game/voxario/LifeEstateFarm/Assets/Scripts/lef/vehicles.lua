@@ -11,6 +11,8 @@
 local world = require("lef.world")
 local player = require("lef.player")
 local farm = require("lef.farm")
+local crops = require("lef.crops")
+local items = require("lef.items")
 
 local M = { list = {}, driving = nil, cam = { yaw = 0, pitch = 14, distance = 9.5, fp = false }, log = nil }
 local sin, cos, rad, deg, sqrt, exp, abs, max, min, atan = math.sin, math.cos, math.rad, math.deg, math.sqrt, math.exp,
@@ -22,7 +24,7 @@ M.Kinds = {
     tractor = { name = "Traktor 45 k", short = "traktoru", model = "Models/machines/tractor.glb", fit = 2.7, yawFix = 90,
                 length = 3.8, width = 1.85, wheelbase = 2.25, rear = 1.55, front = 1.9, seat = { 0.35, 1.55 }, maxSpeed = 10.5,
                 reverse = 3.5, accel = 3.2, brake = 5.5, power = 1.0, mass = 2600, drive = true, offroad = 1.0, price = 7900, fuelCap = 110, fuelRate = 8.0,
-                tows = { trailer = true, mower = true, car_trailer = true } },
+                tows = { trailer = true, mower = true, car_trailer = true, plough = true, seeder = true } },
     trailer = { name = "Vlek na seno", model = "Models/machines/trailer.glb", fit = 1.71, yawFix = 90, length = 6.0, width = 1.85,
                 drawbar = 4.1, mass = 1400, cap = 1500, price = 2200, fillY = 1.12, fillScale = { 1.4, 1.6 } },
     -- osobní a užitková auta (bez značek); hatchback tvarem podle běžného levného evropského supermini (typ Sandero III)
@@ -53,7 +55,18 @@ M.Kinds = {
     car_trailer = { name = "Přívěs za auto", model = "Models/machines/car_trailer.glb", fit = 0.98, yawFix = 90, length = 3.4,
                     width = 1.5, drawbar = 2.6, mass = 300, cap = 750, price = 1100, fillY = 0.55, fillScale = { 0.85, 1.4 } },
     mower = { name = "Diskový žací stroj 2,4 m", model = "Models/machines/mower.glb", fit = 0.96, yawFix = 0, width = 2.4,
-              mass = 450, price = 3400 },
+              mass = 450, price = 3400, mounted = true, workSpeed = 4.2, offset = 0.6, label = "žací stroj" },
+    -- etapa 9: polní stroje (nesené na tříbodovém závěsu, L = spustit / zvednout)
+    plough = { name = "Otočný pluh 5radličný", model = "Models/machines/plough.glb", fit = 1.5, yawFix = 90, width = 3.0, length = 3.6,
+               mass = 1100, price = 2900, mounted = true, work = "plough", workSpeed = 3.0, offset = 1.7, label = "pluh",
+               verb = "orá", drag = 0.12 },
+    seeder = { name = "Secí stroj 3,6 m", model = "Models/machines/seeder.glb", fit = 1.5, yawFix = 0, width = 3.6, length = 1.8,
+               mass = 900, price = 4600, mounted = true, work = "sow", workSpeed = 3.6, offset = 1.1, label = "secí stroj",
+               verb = "seje", drag = 0.05 },
+    combine = { eye = 3.5, name = "Kombajn s lištou 4,5 m", short = "kombajnu", model = "Models/machines/combine.glb", fit = 3.8,
+                yawFix = 90, length = 8.0, width = 3.4, wheelbase = 3.8, rear = 4.1, front = 4.0, seat = { 2.0, 3.0 }, maxSpeed = 7.5,
+                reverse = 2.5, accel = 1.8, brake = 4.5, power = 1.0, mass = 10500, drive = true, offroad = 1.0, price = 39000,
+                fuelCap = 400, fuelRate = 24, combine = true, work = "harvest", workSpeed = 2.6, header = 4.5, tank = 6000 },
 }
 -- nádrž a spotřeba (l za herní hodinu při plném plynu; volnoběh ~15 %)
 for _, k in pairs(M.Kinds) do
@@ -124,7 +137,7 @@ function M.Serialize()
     end
     for _, v in ipairs(M.list) do
         out[#out + 1] = { kind = v.kind, x = v.x, z = v.z, yaw = v.yaw, sink = v.sink, hay = v.hay, grass = v.grass,
-                          lowered = v.lowered, uid = v.uid, fuel = v.fuel, hitch = v.hitch and v.hitch.index or nil, towBy = v.towBy and v.towBy.index or nil }
+                          lowered = v.lowered, uid = v.uid, fuel = v.fuel, grain = v.grain, grainKind = v.grainKind, hitch = v.hitch and v.hitch.index or nil, towBy = v.towBy and v.towBy.index or nil }
     end
     return out
 end
@@ -135,18 +148,25 @@ function M.Deserialize(list)
     for _, d in ipairs(list) do
         if M.Kinds[d.kind] then
             M.Spawn(d.kind, d.x, d.z, d.yaw, { sink = d.sink or 0, hay = d.hay or 0, grass = d.grass or 0, lowered = d.lowered, uid = d.uid,
-                                               fuel = d.fuel })
+                                               fuel = d.fuel, grain = d.grain or 0, grainKind = d.grainKind })
         end
     end
     for i, d in ipairs(list) do
         local v = M.list[i]
-        if v and d.hitch and M.list[d.hitch] then v.hitch = M.list[d.hitch]; M.list[d.hitch].towedBy = v end
+        if v and d.hitch and M.list[d.hitch] then
+            local h = M.list[d.hitch]
+            v.hitch, h.towedBy = h, v
+            if h.k.mounted then v.implement = h end
+            if h.kind == "mower" then v.mower = h end
+        end
         if v and d.towBy and M.list[d.towBy] then M.AttachRope(M.list[d.towBy], v, true) end
     end
 end
 
 -- ------------------------------------------------------------------ náklad vleku (seno)
-function M.Load(v) return (v.hay or 0) + (v.grass or 0) end
+function M.Load(v) return (v.hay or 0) + (v.grass or 0) + (v.grain or 0) end
+-- barva zrna na vleku
+local GRAIN_COLOR = { wheat = { 0.86, 0.7, 0.36 }, barley = { 0.9, 0.78, 0.48 }, rapeseed = { 0.2, 0.15, 0.12 } }
 
 function M.UpdateLoad(v)
     local kg = M.Load(v)
@@ -161,7 +181,11 @@ function M.UpdateLoad(v)
         local sc = v.k.fillScale or { 1.4, 1.6 }
         entity.set_scale(v.fill, sc[1], 0.6 + f * 3.2 * (sc[2] / 1.6), sc[2])
         local d = (v.hay or 0) / max(kg, 1)
-        entity.material_color(v.fill, "*", { 0.42 + 0.4 * d, 0.56 + 0.16 * d, 0.2 + 0.22 * d })
+        if (v.grain or 0) > kg * 0.5 then
+            entity.material_color(v.fill, "*", GRAIN_COLOR[v.grainKind] or GRAIN_COLOR.wheat)
+        else
+            entity.material_color(v.fill, "*", { 0.42 + 0.4 * d, 0.56 + 0.16 * d, 0.2 + 0.22 * d })
+        end
     end    if M.OnLoad then M.OnLoad(v) end
 end
 
@@ -309,16 +333,20 @@ function M.ToggleHitch(t)
         local h = t.hitch
         t.hitch, h.towedBy = nil, nil
         if t.mower == h then farm.FlushMachine(t.yaw); t.mower = nil end
+        if t.implement == h then t.implement = nil end
         return "Odpojeno: " .. h.k.name
     end
     local tr = M.NearHitch(t)
     if not tr then
         return t.k.car and "Za autem není přívěs (couvni tažným zařízením k oji přívěsu)."
-            or "Za traktorem není nic k zapojení (couvni závěsem k ojí vleku nebo k žacímu stroji)."
+            or "Za traktorem není nic k zapojení (couvni závěsem k oji vleku nebo k nesenému stroji)."
     end
     t.hitch, tr.towedBy = tr, t
-    if tr.kind == "mower" then t.mower = tr; tr.lowered = false end
-    return "Zapojeno: " .. tr.k.name .. (tr.kind == "mower" and " – L spustí žací lišty" or "")
+    if tr.k.mounted then t.implement = tr; tr.lowered = false end
+    if tr.kind == "mower" then t.mower = tr end
+    local hint = tr.kind == "mower" and " – L spustí žací lišty" or (tr.k.work and " – L spustí " .. tr.k.label) or ""
+    if tr.kind == "seeder" then hint = hint .. ", C vybere osivo (" .. crops.CROPS[crops.seedCrop].short .. ")" end
+    return "Zapojeno: " .. tr.k.name .. hint
 end
 
 -- tažné lano mezi traktorem a uvízlým (nebo nepojízdným) strojem
@@ -343,7 +371,7 @@ end
 function M.RopeTarget(t)
     local best, bd
     for _, v in ipairs(M.list) do
-        if v ~= t and v ~= t.hitch and v.kind ~= "mower" and not v.towedBy then
+        if v ~= t and v ~= t.hitch and not v.k.mounted and not v.towedBy then
             local dx, dz = v.x - t.x, v.z - t.z
             local d = sqrt(dx * dx + dz * dz)
             if d < 11 and (not bd or d < bd) then best, bd = v, d end
@@ -373,10 +401,11 @@ end
 -- přívěs: oj míří k závěsu taženého stroje (skutečná kinematika přívěsu)
 local function followHitch(t, tr)
     local hx, hz = hitchPoint(t)
-    if tr.kind == "mower" then
+    if tr.k.mounted then
         tr.yaw = t.yaw
         local fx, fz = fwd(t.yaw)
-        tr.x, tr.z = hx - fx * 0.6, hz - fz * 0.6
+        local off = tr.k.offset or 0.6
+        tr.x, tr.z = hx - fx * off, hz - fz * off
         M.Place(tr)
         -- zvednutý stroj nad zemí
         if not tr.lowered then
@@ -435,7 +464,7 @@ function M.Step(v, dt, inp, wet)
         local tg, tr = M.Surface(v.towing.x, v.towing.z, wet)
         roll = roll + tr * 0.3 * (1 - loadFactor) + (v.towing.sink or 0) * 0.3
     end
-    if v.hitch and v.hitch.kind == "mower" and v.hitch.lowered then roll = roll + 0.04 end
+    if v.hitch and v.hitch.k.mounted and v.hitch.lowered then roll = roll + (v.hitch.k.drag or 0.04) end
     local slope = sin(rad(v.pitch or 0))
     -- síla motoru omezená přilnavostí (kola prokluzují), hmotnost soupravy zpomalí rozjezd
     local want = inp.throttle
@@ -467,7 +496,9 @@ function M.Step(v, dt, inp, wet)
         local b = min(abs(v.v) / dt, grip * G_ACC * 0.8)
         a = a - b * (v.v > 0 and 1 or -1)
     end
-    local vmax = (v.hitch and v.hitch.kind == "mower" and v.hitch.lowered) and 4.2 or k.maxSpeed
+    local vmax = k.maxSpeed
+    if v.hitch and v.hitch.k.mounted and v.hitch.lowered then vmax = v.hitch.k.workSpeed or 4.2 end
+    if k.combine and v.lowered then vmax = k.workSpeed end
     local nv = v.v + a * dt
     if v.v ~= 0 and nv * v.v < 0 and abs(want) < 0.01 then nv = 0 end
     nv = max(-k.reverse, min(vmax, nv))
@@ -504,6 +535,30 @@ function M.Step(v, dt, inp, wet)
             v.mowAcc = 0
             local m = v.mower
             v.mowedKg = (v.mowedKg or 0) + farm.MowStrip(m.x, m.z, fx, fz, m.k.width, v.yaw - 90)
+        end
+    end
+    -- pluh, secí stroj: pruh za traktorem; kombajn: lišta před kabinou
+    local imp = v.implement
+    if imp and imp.k.work and imp.lowered and abs(nv) > 0.3 then
+        v.workAcc = (v.workAcc or 0) + abs(dist)
+        if v.workAcc >= 1.25 then
+            v.workAcc = 0
+            local n = crops.Work(imp.k.work, imp.x, imp.z, fx, fz, imp.k.width, { crop = crops.seedCrop, day = M.day })
+            v.worked = (v.worked or 0) + n
+        end
+    end
+    if k.combine and v.lowered and abs(nv) > 0.3 then
+        v.workAcc = (v.workAcc or 0) + abs(dist)
+        if v.workAcc >= 1.25 then
+            v.workAcc = 0
+            local hx, hz = v.x + fx * (k.front - 0.4), v.z + fz * (k.front - 0.4)
+            local n, kg, kind = crops.Work("harvest", hx, hz, fx, fz, k.header,
+                { day = M.day, tankKind = v.grainKind, tankKg = v.grain or 0, free = k.tank - (v.grain or 0) })
+            if kg > 0 then
+                v.grain = (v.grain or 0) + kg
+                v.grainKind = kind
+                v.harvested = (v.harvested or 0) + kg
+            end
         end
     end
     v.surface = surf
@@ -611,7 +666,16 @@ function M.Status()
     if v.hitch then
         if v.hitch.k.cap then s[#s + 1] = string.format("%s %.0f / %d kg", v.hitch.kind == "trailer" and "vlek" or "přívěs",
             M.Load(v.hitch), v.hitch.k.cap)
-        else s[#s + 1] = v.hitch.lowered and "žací stroj seče" or "žací stroj zvednutý" end
+        elseif v.hitch.kind == "mower" then s[#s + 1] = v.hitch.lowered and "žací stroj seče" or "žací stroj zvednutý"
+        elseif v.hitch.k.work then
+            local t = v.hitch.k.label .. " " .. (v.hitch.lowered and v.hitch.k.verb or "zvednutý")
+            if v.hitch.kind == "seeder" then t = t .. " (" .. crops.CROPS[crops.seedCrop].short .. ")" end
+            s[#s + 1] = t
+        end
+    end
+    if v.k.combine then
+        s[#s + 1] = (v.lowered and "lišta sklízí" or "lišta zvednutá") .. string.format(" · zásobník %.0f / %d kg%s", v.grain or 0, v.k.tank,
+            (v.grain or 0) > 1 and v.grainKind and " " .. crops.CROPS[v.grainKind].short or "")
     end
     if v.k.cap and M.Load(v) > 1 then s[#s + 1] = string.format("korba %.0f / %d kg", M.Load(v), v.k.cap) end
     if v.towing then s[#s + 1] = "táhne na laně: " .. v.towing.k.name end
@@ -620,6 +684,40 @@ function M.Status()
         else s[#s + 1] = string.format("nafta %.0f / %d l", v.fuel, v.k.fuelCap) end
     end
     return table.concat(s, " · "), v.stuck or (v.k.fuelCap and v.fuel and v.fuel < v.k.fuelCap * 0.1)
+end
+
+-- ------------------------------------------------------------------ kombajn: vysypání zásobníku
+-- vlek / přívěs / pick-up do 10 m od kombajnu
+function M.UnloadTarget(c)
+    local best, bd
+    for _, v in ipairs(M.list) do
+        if v ~= c and v.k.cap then
+            local dx, dz = v.x - c.x, v.z - c.z
+            local d = dx * dx + dz * dz
+            if d < 11 * 11 and (not bd or d < bd) then best, bd = v, d end
+        end
+    end
+    return best
+end
+
+-- přesype obilí z kombajnu na vlek; vrací text pro log
+function M.Unload(c)
+    local g = c.grain or 0
+    if g < 1 then return "Zásobník je prázdný." end
+    local t = M.UnloadTarget(c)
+    if not t then return nil end
+    if (t.grain or 0) > 1 and t.grainKind ~= c.grainKind then
+        return "Na " .. (t.kind == "trailer" and "vleku" or "přívěsu") .. " je jiná plodina."
+    end
+    if (t.hay or 0) + (t.grass or 0) > 5 then return "Na vleku je seno – obilí se k němu nesype." end
+    local room = t.k.cap - M.Load(t)
+    local kg = min(g, room)
+    if kg < 1 then return "Vlek je plný." end
+    t.grain, t.grainKind = (t.grain or 0) + kg, c.grainKind
+    c.grain = g - kg
+    if c.grain < 1 then c.grain, c.grainKind = 0, nil end
+    M.UpdateLoad(t)
+    return string.format("Přesypáno %.0f kg (%s) na %s.", kg, crops.CROPS[t.grainKind].short, t.k.name:lower())
 end
 
 return M
