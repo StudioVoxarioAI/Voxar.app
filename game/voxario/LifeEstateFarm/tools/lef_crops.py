@@ -94,32 +94,76 @@ def stalk_texture(name, seed, n, stem, head=None, head_len=(0.1, 0.16), awns=Fal
     return TEX / f"{name}.png"
 
 
-# ------------------------------------------------------------------ geometrie
-def crop_patch(name, texture, height, rows=7, jitter=0.12, seed=1):
+# ------------------------------------------------------------------ pohled shora (země pod porostem)
+def top_texture(name, base, stroke, seed, rows=40, density=1.0, length=(4, 10), width=2, cover=0.0, W=512):
+    """Buňka shora: řádky po setí (40 řádků na 5 m = 12,5 cm), krátké tahy stébel / listů."""
     rng = np.random.default_rng(seed)
-    P, I, UV, N = [], [], [], []
-    for axis in (0, 1):
-        for r in range(rows):
-            off = -CELL / 2 + (r + 0.5) * CELL / rows + rng.uniform(-jitter, jitter)
-            h = height * rng.uniform(0.92, 1.06)
-            u0 = rng.uniform(0, 1)
-            if axis == 0:
-                quad = [(-CELL / 2, 0, off), (CELL / 2, 0, off), (CELL / 2, h, off), (-CELL / 2, h, off)]
-            else:
-                quad = [(off, 0, -CELL / 2), (off, 0, CELL / 2), (off, h, CELL / 2), (off, h, -CELL / 2)]
+    a = np.zeros((W, W, 3), np.float32)
+    a[:] = base
+    a += rng.normal(0, 9, (W, W, 1))
+    img = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.2))
+    d = ImageDraw.Draw(img)
+    if cover > 0:
+        for _ in range(int(cover * 9000)):
+            x, y = rng.uniform(0, W), rng.uniform(0, W)
+            r = rng.uniform(2, 6)
+            c = tuple(int(min(255, v * rng.uniform(0.75, 1.15))) for v in stroke)
+            d.ellipse([x - r, y - r, x + r, y + r], fill=c)
+    step = W / rows
+    for r in range(rows):
+        y0 = (r + 0.5) * step
+        n = int(W / 3 * density)
+        for _ in range(n):
+            x = rng.uniform(0, W)
+            y = y0 + rng.normal(0, step * 0.12)
+            L = rng.uniform(*length)
+            ang = rng.uniform(0, math.pi)
+            c = tuple(int(min(255, v * rng.uniform(0.7, 1.15))) for v in stroke)
+            d.line([(x, y), (x + math.cos(ang) * L, y + math.sin(ang) * L)], fill=c, width=width)
+    TEX.mkdir(parents=True, exist_ok=True)
+    out = TEX / f"{name}_top.png"
+    img.save(out)
+    return out
+
+
+# ------------------------------------------------------------------ geometrie
+def ground_quad():
+    h = CELL / 2 + 0.03
+    P = [(-h, 0.035, -h), (h, 0.035, -h), (h, 0.035, h), (-h, 0.035, h)]
+    m = Mesh(np.array(P, np.float32), np.array([[0, 2, 1], [0, 3, 2]]))
+    m.UV = np.array([(0, 0), (1, 0), (1, 1), (0, 1)], np.float32)
+    m.N = np.array([(0, 1, 0)] * 4, np.float32)
+    return m
+
+
+def crop_patch(name, texture, height, cards=40, top=None, seed=1):
+    """Země z pohledu shora + náhodně natočené krátké karty stébel (žádná pravidelná mřížka)."""
+    rng = np.random.default_rng(seed)
+    parts = []
+    if top is not None:
+        parts.append((ground_quad(), dict(name="soil crop top", texture=str(top), roughness=0.92)))
+    if cards > 0:
+        P, I, UV, N = [], [], [], []
+        for _ in range(cards):
+            cx, cz = rng.uniform(-CELL / 2, CELL / 2, 2)
+            w = rng.uniform(0.9, 1.5)
+            ang = rng.uniform(0, math.pi)
+            dx, dz = math.cos(ang) * w / 2, math.sin(ang) * w / 2
+            h = height * rng.uniform(0.88, 1.08)
             base = len(P)
-            P += quad
-            rep = CELL / max(height * 2.0, 0.6)
+            P += [(cx - dx, 0, cz - dz), (cx + dx, 0, cz + dz), (cx + dx, h, cz + dz), (cx - dx, h, cz - dz)]
+            u0 = rng.uniform(0, 1)
+            rep = w / max(height * 2.0, 0.6)
             UV += [(u0, 1), (u0 + rep, 1), (u0 + rep, 0), (u0, 0)]
             N += [(0, 1, 0)] * 4
             I += [[base, base + 1, base + 2], [base, base + 2, base + 3]]
-    m = Mesh(np.array(P, np.float32), np.array(I))
-    m.UV = np.array(UV, np.float32)
-    m.N = np.array(N, np.float32)
-    m.C[:, :3] = np.where(m.P[:, 1:2] < 0.02, 0.6, 1.0)
-    mat = dict(name="foliage crop", texture=str(texture), double=True, alpha_cutoff=0.42, roughness=0.8)
+        m = Mesh(np.array(P, np.float32), np.array(I))
+        m.UV = np.array(UV, np.float32)
+        m.N = np.array(N, np.float32)
+        m.C[:, :3] = np.where(m.P[:, 1:2] < 0.02, 0.6, 1.0)
+        parts.append((m, dict(name="foliage crop", texture=str(texture), double=True, alpha_cutoff=0.42, roughness=0.8)))
     OUT.mkdir(parents=True, exist_ok=True)
-    write_glb(str(OUT / f"{name}.glb"), [(m, mat)], name=name)
+    write_glb(str(OUT / f"{name}.glb"), parts, name=name)
 
 
 def soil(name, amp, ridges, color, seed=3):
@@ -162,16 +206,25 @@ def generate():
     rape_flower = stalk_texture("rape_flower", 8, 120, (80, 124, 56), flowers=(240, 206, 30))
     rape_ripe = stalk_texture("rape_ripe", 9, 120, (120, 104, 62), pods=(98, 84, 52))
     stubble = stalk_texture("stubble", 10, 320, (190, 162, 96), hmin=0.85)
-    crop_patch("sprout", sprout, 0.12, rows=9)
-    crop_patch("young", young, 0.35, rows=8)
-    crop_patch("wheat_tall", wheat_tall, 0.8)
-    crop_patch("wheat_ripe", wheat_ripe, 0.9)
-    crop_patch("barley_tall", barley_tall, 0.7)
-    crop_patch("barley_ripe", barley_ripe, 0.75)
-    crop_patch("rape_tall", rape_tall, 0.9)
-    crop_patch("rape_flower", rape_flower, 1.4)
-    crop_patch("rape_ripe", rape_ripe, 1.35)
-    crop_patch("stubble", stubble, 0.14, rows=9)
+    soilc = (92, 70, 50)
+    t_stub = top_texture("stubble", (150, 122, 78), (206, 178, 108), 11, density=1.6, length=(3, 8), cover=0.5)
+    t_sprout = top_texture("sprout", soilc, (104, 160, 58), 12, density=0.9, length=(3, 7))
+    t_young = top_texture("young", (72, 80, 44), (92, 146, 52), 13, density=1.6, length=(5, 12), width=3, cover=0.6)
+    t_green = top_texture("green", (56, 84, 36), (84, 128, 50), 14, density=1.4, length=(6, 12), width=3, cover=1.2)
+    t_wheat = top_texture("wheat_ripe", (150, 120, 66), (212, 172, 90), 15, density=1.6, length=(5, 11), width=3, cover=1.2)
+    t_barley = top_texture("barley_ripe", (160, 138, 88), (222, 198, 132), 16, density=1.6, length=(5, 11), width=3, cover=1.2)
+    t_rape = top_texture("rape_flower", (62, 96, 40), (236, 204, 40), 17, density=1.0, length=(4, 9), width=4, cover=1.4)
+    t_raper = top_texture("rape_ripe", (86, 76, 46), (120, 104, 62), 18, density=1.2, length=(5, 10), width=3, cover=1.0)
+    crop_patch("sprout", sprout, 0.12, cards=0, top=t_sprout)
+    crop_patch("young", young, 0.3, cards=18, top=t_young)
+    crop_patch("wheat_tall", wheat_tall, 0.8, cards=44, top=t_green)
+    crop_patch("wheat_ripe", wheat_ripe, 0.9, cards=44, top=t_wheat)
+    crop_patch("barley_tall", barley_tall, 0.7, cards=44, top=t_green)
+    crop_patch("barley_ripe", barley_ripe, 0.75, cards=44, top=t_barley)
+    crop_patch("rape_tall", rape_tall, 0.9, cards=36, top=t_green)
+    crop_patch("rape_flower", rape_flower, 1.4, cards=36, top=t_rape)
+    crop_patch("rape_ripe", rape_ripe, 1.35, cards=36, top=t_raper)
+    crop_patch("stubble", stubble, 0.14, cards=0, top=t_stub)
     for f in sorted(OUT.glob("*.glb")):
         print(f.name, f.stat().st_size // 1024, "kB")
 

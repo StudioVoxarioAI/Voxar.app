@@ -597,9 +597,8 @@ local function Selftest()
         local function drive(v, secs)
             vehicles.Enter(v)
             vehicles.autopilot = function() return { throttle = 1, steer = 0, handbrake = false } end
-            local t0 = os.clock()
-            timer.wait_until(function() return os.clock() - t0 > secs end)
-            vehicles.autopilot = nil
+            timer.sleep(secs)
+            game.log(string.format("SELFTEST jízda %s: %.1f km/h", v.k.name, math.abs(v.v) * 3.6))
             vehicles.autopilot = function() return { throttle = 0, steer = 0, handbrake = true } end
             timer.sleep(0.6)
             vehicles.autopilot = nil
@@ -628,7 +627,7 @@ local function Selftest()
         look("94-seti", tr.x + 8, 3.5, lane + 12, tr.x - 14, 0.4, lane, 2.5)
         -- zbytek parcely zorat a osít „rychle“ (jako by jezdil celý den)
         local function sweep(work)
-            for zz = r[2] + 1.5, r[4] - 1, 3 do crops.Work(work, (r[1] + r[3]) / 2, zz, 1, 0, r[3] - r[1] + 1, { crop = "barley", day = G.day }) end
+            for zz = r[2] + 1.5, r[4] - 1, 3 do crops.Work(work, (r[1] + r[3]) / 2, zz, 0, 1, r[3] - r[1] + 1, { crop = "barley", day = G.day }) end
         end
         sweep("plough"); sweep("sow")
         n = crops.Counts(p)
