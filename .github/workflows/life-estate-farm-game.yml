@@ -151,6 +151,16 @@ jobs:
           grep -q "SELFTEST hotovo" build.log || { echo "::error::Samotest staveb nedoběhl"; exit 1; }
           grep -q "SELFTEST statek po opravě: 100 %" build.log || { echo "::error::Opravy statku nefungují"; exit 1; }
           grep -q "SELFTEST stavby hotové: 4" build.log || { echo "::error::Stavby z plánů nefungují"; exit 1; }
+      - name: Samotest (hratelnost – úvod, nápověda F1, tipy, uložení a načtení)
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP"
+          VOXARIO_SELFTEST_ONLY=play VOXARIO_NO_AUDIO=1 timeout 900 xvfb-run -a -s "-screen 0 1600x900x24" ./game/LifeEstateFarm --selftest "$GITHUB_WORKSPACE/selftest" 2>&1 | tee "$GITHUB_WORKSPACE/play.log"
+          cd "$GITHUB_WORKSPACE"
+          if grep -E "Script error|disabled after repeated errors" play.log; then echo "::error::Chyba skriptu"; exit 1; fi
+          grep -q "SELFTEST hotovo" play.log || { echo "::error::Samotest hratelnosti nedoběhl"; exit 1; }
+          grep -q "SELFTEST uložení a načtení: true" play.log || { echo "::error::Uložení a načtení hry nesedí"; grep "SELFTEST uložení" play.log; exit 1; }
+          grep -q "SELFTEST tip hlad: true" play.log || { echo "::error::Tipy nefungují"; exit 1; }
       - name: Samotest (hra s přítelem – dvě instance)
         run: |
           cd "$RUNNER_TEMP"
