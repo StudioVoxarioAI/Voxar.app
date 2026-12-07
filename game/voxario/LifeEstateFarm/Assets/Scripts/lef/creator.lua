@@ -77,6 +77,8 @@ local function button(x, y, w, h, label, primary)
 end
 
 -- akce: "continue", "new_game", "options", "quit" (vrací tabulku {action, char})
+M.Button = function(...) return button(...) end
+
 function M.Draw()
     local sw, sh = ui.screen()
     ui.vignette(0.45)
@@ -97,10 +99,12 @@ function M.Draw()
             if button(120, y, 420, 56, "Moje postavy (" .. #list .. ")") then M.screen = "list" end
             y = y + 70
         end
+        if button(120, y, 420, 56, "Hrát s přítelem (LAN)") then return { action = "coop" } end
+        y = y + 70
         if button(120, y, 420, 56, "Nastavení") then return { action = "options" } end
         y = y + 70
         if button(120, y, 420, 56, "Ukončit hru") then return { action = "quit" } end
-        ui.text(120, sh - 60, "Etapa 1 · hra pro jednoho hráče · kooperace přes LAN připravujeme", { size = 18, color = DIM })
+        ui.text(120, sh - 60, "Hra pro jednoho hráče nebo s přítelem – hostuje tvůj počítač, žádný server", { size = 18, color = DIM })
         return nil
     end
     if M.screen == "list" then

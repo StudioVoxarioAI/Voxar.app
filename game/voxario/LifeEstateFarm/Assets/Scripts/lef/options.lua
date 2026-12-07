@@ -167,6 +167,20 @@ function M.Draw()
                 local fg, ch = ui.checkbox("Generování snímků (DLSS Frame Generation)", s.framegen)
                 if ch then s.framegen = fg; changed = true end
                 ui.text_wrapped("Generování snímků připravujeme v enginu (NVIDIA Streamline). Volba se uloží a zapne se, jakmile ji engine podpoří.", DIM)
+                -- grafické API: Vulkan nebo DirectX 12 (Windows, přes přibalený Mesa Dozen), platí po restartu
+                if graphics and graphics.api and graphics.set_api then
+                    local info = graphics.api() or {}
+                    ui.separator()
+                    ui.label("Grafické API (teď: " .. tostring(info.active or "Vulkan") .. ")", DIM)
+                    local vals = { "auto", "vulkan", "d3d12" }
+                    local names = { "Automaticky (Vulkan, při potížích DirectX 12)", "Vulkan", "DirectX 12" }
+                    ui.item_width(-1)
+                    local ai, ach = ui.combo("##api", indexOf(vals, info.preference or "auto"), names)
+                    if ach then graphics.set_api(vals[ai]); M.apiChanged = true end
+                    if not info.d3d12 then ui.text_wrapped("DirectX 12 je k dispozici ve Windows verzi hry.", DIM)
+                    elseif M.apiChanged then ui.text_wrapped("Změna se projeví po restartu hry.", WARN)
+                    else ui.text_wrapped("DirectX 12 běží přes překladač Mesa Dozen – je pomalejší a bez ray tracingu a DLSS.", DIM) end
+                end
                 ui.separator()
                 ui.label("Limit FPS", DIM)
                 ui.item_width(-1)

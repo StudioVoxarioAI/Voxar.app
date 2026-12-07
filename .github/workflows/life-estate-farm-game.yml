@@ -16,7 +16,7 @@ on:
       engine_tag:
         description: 'Tag release enginu'
         required: false
-        default: 'v1.42.0'
+        default: 'v1.43.0'
       version:
         description: 'Verze hry (prázdné = 0.1.0-dev.<číslo běhu>)'
         required: false
@@ -37,13 +37,13 @@ concurrency:
 env:
   ENGINE_REPO: StudioVoxarioAI/Voxario-Studio-Engine
   PROJECT: game/voxario/LifeEstateFarm
-  ENGINE_TAG: ${{ inputs.engine_tag || 'v1.42.0' }}
+  ENGINE_TAG: ${{ inputs.engine_tag || 'v1.43.0' }}
 
 jobs:
   selftest:
     name: Samotest (Linux, software Vulkan)
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 80
     outputs:
       version: ${{ steps.ver.outputs.version }}
     steps:
@@ -96,6 +96,20 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           if grep -E "Script error|disabled after repeated errors" animals.log; then echo "::error::Chyba skriptu"; exit 1; fi
           grep -q "SELFTEST hotovo" animals.log || { echo "::error::Samotest zvířat nedoběhl"; exit 1; }
+      - name: Samotest (hra s přítelem – dvě instance)
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir -p coop-h coop-c
+          HOME="$RUNNER_TEMP/coop-h" VOXARIO_SELFTEST_ONLY=coophost VOXARIO_NO_AUDIO=1 timeout 1500 xvfb-run -a -s "-screen 0 1280x720x24" ./game/LifeEstateFarm --selftest "$GITHUB_WORKSPACE/selftest" > "$GITHUB_WORKSPACE/coop-host.log" 2>&1 &
+          HOST_PID=$!
+          sleep 5
+          HOME="$RUNNER_TEMP/coop-c" VOXARIO_SELFTEST_ONLY=coopjoin VOXARIO_NO_AUDIO=1 timeout 1500 xvfb-run -a -s "-screen 0 1280x720x24" ./game/LifeEstateFarm --selftest "$GITHUB_WORKSPACE/selftest" > "$GITHUB_WORKSPACE/coop-client.log" 2>&1 || true
+          wait $HOST_PID || true
+          cd "$GITHUB_WORKSPACE"
+          grep "SELFTEST coop" coop-host.log coop-client.log || true
+          if grep -E "Script error|disabled after repeated errors" coop-host.log coop-client.log; then echo "::error::Chyba skriptu"; exit 1; fi
+          grep -q "SELFTEST coop klient: hotovo" coop-client.log || { echo "::error::Klient kooperace nedoběhl"; exit 1; }
+          grep -q "SELFTEST coop host: spoluhráč odešel" coop-host.log || { echo "::error::Hostitel kooperace nedoběhl"; exit 1; }
 
   publish:
     name: Hra pro Windows + Connect
