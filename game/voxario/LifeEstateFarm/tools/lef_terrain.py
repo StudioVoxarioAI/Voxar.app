@@ -50,6 +50,8 @@ LAYOUT = {
         {"id": "dum_5", "model": "Models/farm/house_b.glb", "x": 248.0, "z": 100.0, "yaw": 180.0, "r": 7.5, "name": "Lipová č. p. 5"},
         {"id": "dum_6", "model": "Models/farm/house_c.glb", "x": 272.0, "z": 100.0, "yaw": 180.0, "r": 7.5, "name": "Lipová č. p. 6"},
         {"id": "dum_7", "model": "Models/farm/house_a.glb", "x": 296.0, "z": 100.0, "yaw": 180.0, "r": 7.5, "name": "Lipová č. p. 7"},
+        {"id": "doghouse", "model": "Models/farm/doghouse.glb", "x": -9.0, "z": 12.5, "yaw": 90.0, "r": 1.2, "name": "Psí bouda"},
+        {"id": "henhouse", "model": "Models/farm/henhouse.glb", "x": 27.0, "z": 21.0, "yaw": 270.0, "r": 2.2, "name": "Kurník"},
     ],
     # louky na sečení (obdélníky x0, z0, x1, z1) a pastvina
     "meadows": [
@@ -225,7 +227,7 @@ def main():
     for zz in range(30, 76, 12):
         for sx in (-5.5, 5.5):
             trees.append(["tree_%d" % (zz % 3), sx, float(zz), float((zz * 37) % 360), 1.25])
-    trees += [["tree_1", -18.0, 16.0, 40.0, 1.6], ["tree_2", 16.0, 18.0, 200.0, 1.4], ["tree_0", 32.0, 12.0, 120.0, 1.5]]
+    trees += [["tree_1", -18.0, 16.0, 40.0, 1.6], ["tree_2", 37.0, 21.0, 200.0, 1.4], ["tree_0", 37.0, 8.0, 120.0, 1.5]]
     L["trees"] = trees
     # mapa povrchů pro hru (trakce, bláto): převládající vrstva po 4 m ve středu mapy 2 x 2 km,
     # řádek = z, znak: g louka, b hlína/bláto, s štěrk, p pole

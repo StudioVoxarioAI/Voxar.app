@@ -5,6 +5,7 @@
 -- Etapa 2: stroje bez značek (traktor, vlek, žací stroj) s vlastní fyzikou jízdy, bláto a uvíznutí, tažné lano
 -- a odtahová služba, prodejna strojů a venkovská banka (úvěr, spoření, výpis).
 -- Etapa 5: hra s přítelem – hostuje počítač hráče (bez serveru), připojení přes místní síť nebo IP, společný statek.
+-- Etapa 7: kůň s jízdou, beran, slepice a kohout s kurníkem (vejce), psí bouda.
 -- Etapa 6: vesnice Lipová – domy sousedů, hospoda U Lípy, sousedé s denním programem, rozhovory a zakázky (lef/npc.lua).
 local world = require("lef.world")
 local player = require("lef.player")
@@ -538,6 +539,96 @@ local function Selftest()
         game.quit()
         return
     end
+    -- etapa 7: kůň (jízda), beran, slepice s kurníkem a vejci, kohout, pes v boudě (VOXARIO_SELFTEST_ONLY=farmyard)
+    if only == "farmyard" then
+        settings.set("lef.save.selftest", nil)
+        G.StartGame({ id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" })
+        G.noLook, G.freeCam = true, true
+        G.money = 20000
+        for _, k in ipairs({ "horse", "ram", "sheep", "rooster", "hen" }) do animals.Buy(k) end
+        farm.barnHay = 300
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(6.0)
+        local function look(name, x, y, z, tx, ty, tz, wait)
+            lookFrom(x, world.Height(x, z) + y, z, tx, world.Height(tx, tz) + ty, tz); timer.sleep(wait or 2.0); shot(name)
+        end
+        local counts = {}
+        for _, a in ipairs(animals.list) do counts[a.kind] = (counts[a.kind] or 0) + 1 end
+        local parts = {}
+        for k, n in pairs(counts) do parts[#parts + 1] = k .. "=" .. n end
+        table.sort(parts)
+        game.log("SELFTEST dvůr: zvířata " .. table.concat(parts, " "))
+        local function first(kind) for _, a in ipairs(animals.list) do if a.kind == kind then return a end end end
+        for _, kind in ipairs({ "horse", "ram" }) do
+            local a = first(kind)
+            local f = math.rad(a.yaw)
+            local dist = kind == "horse" and 5.5 or 3.6
+            look("70-" .. kind, a.x + math.sin(f + 1.1) * dist, 1.4, a.z + math.cos(f + 1.1) * dist, a.x, 0.8, a.z, 1.5)
+        end
+        local hh = world.buildings.henhouse
+        look("71-kurnik-vybeh", hh.x - 13, 3.2, hh.z - 9, hh.x - 3, 0.3, hh.z - 2, 2.5)
+        local h = first("hen")
+        look("72-slepice", h.x + 1.3, 0.55, h.z + 1.0, h.x, 0.25, h.z, 1.5)
+        -- vejce: nakrmit, nový den, sběr u hnízd
+        animals.Feed(G.day)
+        newDay(1)
+        local nx, nz = world.ToWorld("henhouse", 1.75, 0)
+        player.Teleport(nx + 0.4, nz, 270)
+        G.freeCam = false
+        timer.sleep(1.2)
+        game.log("SELFTEST vejce: " .. tostring((animals.Interaction(G.day))))
+        animals.CollectEggs()
+        game.log(string.format("SELFTEST sebráno vajec: %d", inventory.Count("egg")))
+        -- jízda na koni: klus 4 s
+        local horse = first("horse")
+        player.Teleport(horse.x + 1.5, horse.z, 270)
+        timer.sleep(0.8)
+        animals.Ride(horse)
+        local x0, z0 = horse.x, horse.z
+        animals.autoGait = 4.0
+        timer.sleep(4.0)
+        shot("73-jizda-na-koni")
+        animals.autoGait = 9.5
+        timer.sleep(2.0)
+        animals.autoGait = 0
+        timer.sleep(2.0)
+        animals.autoGait = nil
+        local moved = math.sqrt((horse.x - x0) ^ 2 + (horse.z - z0) ^ 2)
+        game.log(string.format("SELFTEST jízda: ujeto %.1f m, %s", moved, tostring((vehicles.Status()))))
+        vehicles.Exit(true)
+        timer.sleep(1.0)
+        -- noc: pes v boudě, slepice v kurníku
+        local dh = world.buildings.doghouse
+        G.freeCam = true
+        do
+            local ox, oz = world.ToWorld("doghouse", 1.6, 3.2)
+            look("74-psi-bouda", ox, 1.3, oz, dh.x, 0.4, dh.z, 1.5)
+        end
+        player.Teleport(dh.x + 4, dh.z + 3, 220)
+        _G.world.environment({ time_of_day = 22.5 })
+        G.freeCam = true
+        local t0 = os.time()
+        timer.wait_until(function()
+            local n = 0
+            for _, a in ipairs(animals.list) do if a.k.bird and a.hidden then n = n + 1 end end
+            return (animals.dog.inKennel and n >= 4) or os.time() - t0 > 300
+        end)
+        local hidden = 0
+        for _, a in ipairs(animals.list) do if a.hidden then hidden = hidden + 1 end end
+        local px2, _, pz2 = player.Pos()
+        game.log(string.format("SELFTEST noc: pes v boudě %s, slepic v kurníku %d (noc %s, pes %.1f %.1f, bouda %.1f %.1f, hráč %.1f %.1f)",
+            tostring(animals.dog.inKennel), hidden, tostring(animals.night), animals.dog.x, animals.dog.z, dh.x, dh.z, px2, pz2))
+        local ox, oz = world.ToWorld("doghouse", 0.8, 2.6)
+        look("76-pes-v-boude-noc", ox, 1.0, oz, dh.x, 0.3, dh.z, 1.5)
+        _G.world.environment({ time_of_day = 10.0 })
+        shop.open = true; timer.sleep(0.6); shot("75-obchod-zvirata"); shop.open = false
+        G.Save()
+        local sv = settings.get("lef.save.selftest")
+        game.log(string.format("SELFTEST uložená zvířata: %d", #(((sv or {}).animals or {}).list or {})))
+        game.log("SELFTEST hotovo")
+        game.quit()
+        return
+    end
     -- etapa 6: vesnice Lipová, sousedé s denním programem, hospoda, zakázky (VOXARIO_SELFTEST_ONLY=village)
     if only == "village" then
         settings.set("lef.save.selftest", nil)
@@ -923,7 +1014,13 @@ end
 local function machineKeys()
     local t = vehicles.driving
     if input.pressed("E") then
-        if math.abs(t.v) > 1.5 then log("Nejdřív zastav.") else vehicles.Exit(); coop.VehicleFreed(t) end
+        if math.abs(t.v) > 1.5 then log(t.k.horse and "Nejdřív koně zastav." or "Nejdřív zastav.")
+        elseif t.k.horse then vehicles.Exit(true); log("Sesedl jsi z koně. Sám dojde zpátky do výběhu.")
+        else vehicles.Exit(); coop.VehicleFreed(t) end
+        return
+    end
+    if t.k.horse then
+        if input.pressed("V") then vehicles.cam.fp = not vehicles.cam.fp end
         return
     end
     if input.pressed("H") then
@@ -1104,7 +1201,9 @@ function on_gui()
         status, stuck = vehicles.Status()
         local t = vehicles.driving
         if not overlay() then
-            if (t.sink or 0) > 0.12 then prompt = string.format("Uvízl jsi v blátě – vytáhni ho traktorem na laně, nebo [T] odtah za %s", items.Money(dealer.TOW_PRICE))
+            if t.k.horse then
+                if math.abs(t.v) < 0.5 then prompt = "[E] Sesednout" end
+            elseif (t.sink or 0) > 0.12 then prompt = string.format("Uvízl jsi v blátě – vytáhni ho traktorem na laně, nebo [T] odtah za %s", items.Money(dealer.TOW_PRICE))
             elseif vehicles.NearHitch(t) then prompt = "[H] Zapojit: " .. vehicles.NearHitch(t).k.name
             elseif t.mower and not t.mower.lowered and world.MeadowAt(t.x, t.z) then prompt = "[L] Spustit žací lišty"
             elseif math.abs(t.v) < 0.5 then prompt = "[E] Vystoupit" end

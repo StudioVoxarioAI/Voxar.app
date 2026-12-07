@@ -561,7 +561,7 @@ function M.Update(dt, wet, controls)
             inp.handbrake = true
         end
         if M.autopilot then inp = M.autopilot(v, dt) or inp end
-        M.Step(v, dt, inp, wet)
+        if v.k.Step then v.k.Step(v, dt, inp) else M.Step(v, dt, inp, wet) end
         -- řidič sedí v kabině
         if player.body then entity.set_position(player.body, v.x, v.y + 3.0, v.z) end
         if player.view then
@@ -584,6 +584,7 @@ end
 function M.Status()
     local v = M.driving
     if not v then return nil end
+    if v.k.horse then return string.format("Na koni · %s · %.0f km/h", v.gait or "stojí", abs(v.v) * 3.6), false end
     local s = {}
     s[#s + 1] = string.format("%.0f km/h", abs(v.v) * 3.6)
     if v.surface then s[#s + 1] = v.surface.name end

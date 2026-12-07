@@ -15,6 +15,8 @@ M.Defs = {
             desc = "Suchá tráva. Prodej ve výkupně nebo krmivo pro zvířata." },
     grass = { name = "Čerstvá tráva", kind = "crop", unit = "kg", stack = 25, price = 0.06, sell = 0.04,
               desc = "Posečená, ještě neusušená tráva. Nech ji na louce uschnout (za sucha pár hodin)." },
+    egg = { name = "Vejce", kind = "crop", unit = "ks", stack = 30, price = 0.3, sell = 0.16,
+            desc = "Čerstvá vejce z vlastního kurníku. Výkupna je vezme do obchodu." },
     milk = { name = "Kravské mléko", kind = "crop", unit = "l", stack = 40, price = 0.9, sell = 0.42,
              desc = "Čerstvě nadojené mléko. Výkupna ho vykoupí do mlékárny." },
     goat_milk = { name = "Kozí mléko", kind = "crop", unit = "l", stack = 20, price = 2.0, sell = 1.1,

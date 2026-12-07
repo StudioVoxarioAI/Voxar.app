@@ -225,7 +225,7 @@ local function myPos()
     if G.heldModel then m.h = G.heldModel; m.hid = inventory.Selected() end
     local d = vehicles.driving
     m.vis = not (d and d.k.car)
-    if d then
+    if d and not d.k.horse then
         local list = { d }
         if d.hitch then list[#list + 1] = d.hitch end
         if d.towing then list[#list + 1] = d.towing end

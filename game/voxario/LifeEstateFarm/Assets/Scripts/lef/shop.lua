@@ -53,7 +53,7 @@ function M.Draw()
                 ui.spacing()
                 ui.label(string.format("Tráva: %.1f kg v náruči, %.1f kg v kolečku / na vleku", grass, bg), TEXT)
                 if ui.button("Prodat trávu (" .. items.Money((grass + bg) * items.Defs.grass.sell) .. ")", 420, 46) then sell("grass", true) end
-                for _, id in ipairs({ "milk", "goat_milk", "wool" }) do
+                for _, id in ipairs({ "milk", "goat_milk", "wool", "egg" }) do
                     local n = inventory.Count(id)
                     if n > 0.01 then
                         local d = items.Defs[id]
