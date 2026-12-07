@@ -122,9 +122,30 @@ end
 local MODEL_OF = { ["0"] = "stubble", ["1"] = "soil_ploughed", ["3"] = "stubble" }
 
 -- ------------------------------------------------------------------ vykreslení
+-- výška buňky = nejvyšší bod terénu pod ní (porost a země shora nesmí terén prořezávat)
+local function cellHeights(p)
+    if p.hgt then return p.hgt end
+    local corner = {}
+    for j = 0, p.nz do
+        for i = 0, p.nx do corner[j * (p.nx + 1) + i] = world.Height(p.rect[1] + i * M.CELL, p.rect[2] + j * M.CELL) end
+    end
+    local h = {}
+    for j = 0, p.nz - 1 do
+        for i = 0, p.nx - 1 do
+            local a, b = corner[j * (p.nx + 1) + i], corner[j * (p.nx + 1) + i + 1]
+            local c, d = corner[(j + 1) * (p.nx + 1) + i], corner[(j + 1) * (p.nx + 1) + i + 1]
+            local m = world.Height(p.rect[1] + (i + 0.5) * M.CELL, p.rect[2] + (j + 0.5) * M.CELL)
+            h[j * p.nx + i + 1] = max(a, b, c, d, m) - 0.01
+        end
+    end
+    p.hgt = h
+    return h
+end
+
 function M.RebuildParcel(p)
     for _, id in ipairs(M.inst[p.id] or {}) do entity.destroy(id) end
     local groups = {}
+    local hgt = cellHeights(p)
     if p.owned then
         local sown = sownModel(p)
         for j = 0, p.nz - 1 do
@@ -134,7 +155,7 @@ function M.RebuildParcel(p)
                 local list = groups[model]
                 if not list then list = {}; groups[model] = list end
                 local x, z = p.rect[1] + (i + 0.5) * M.CELL, p.rect[2] + (j + 0.5) * M.CELL
-                list[#list + 1] = { x, -0.02, z, ((i * 7 + j * 13) % 4) * 90, 1 }
+                list[#list + 1] = { x, hgt[j * p.nx + i + 1], z, ((i * 7 + j * 13) % 4) * 90, 1 }
             end
         end
     else
@@ -142,7 +163,8 @@ function M.RebuildParcel(p)
         local list = {}
         for j = 0, p.nz - 1 do
             for i = 0, p.nx - 1 do
-                list[#list + 1] = { p.rect[1] + (i + 0.5) * M.CELL, -0.02, p.rect[2] + (j + 0.5) * M.CELL, ((i * 7 + j * 13) % 4) * 90, 1 }
+                list[#list + 1] = { p.rect[1] + (i + 0.5) * M.CELL, hgt[j * p.nx + i + 1], p.rect[2] + (j + 0.5) * M.CELL,
+                                    ((i * 7 + j * 13) % 4) * 90, 1 }
             end
         end
         groups[model] = list
@@ -150,7 +172,7 @@ function M.RebuildParcel(p)
     local ids = {}
     for model, list in pairs(groups) do
         ids[#ids + 1] = _G.world.instances("Models/crops/" .. model .. ".glb", list,
-            { ground = true, distance = p.owned and 700 or 550, shadow = false })
+            { ground = false, distance = p.owned and 700 or 550, shadow = false })
     end
     M.inst[p.id] = ids
     M.dirty[p.id] = nil
