@@ -5,6 +5,7 @@
 -- Etapa 2: stroje bez značek (traktor, vlek, žací stroj) s vlastní fyzikou jízdy, bláto a uvíznutí, tažné lano
 -- a odtahová služba, prodejna strojů a venkovská banka (úvěr, spoření, výpis).
 -- Etapa 5: hra s přítelem – hostuje počítač hráče (bez serveru), připojení přes místní síť nebo IP, společný statek.
+-- Etapa 6: vesnice Lipová – domy sousedů, hospoda U Lípy, sousedé s denním programem, rozhovory a zakázky (lef/npc.lua).
 local world = require("lef.world")
 local player = require("lef.player")
 local farm = require("lef.farm")
@@ -21,6 +22,7 @@ local dealer = require("lef.dealer")
 local seasons = require("lef.seasons")
 local animals = require("lef.animals")
 local coop = require("lef.coop")
+local npc = require("lef.npc")
 
 local G = { mode = "menu", money = 250, day = 1, char = nil, menuOpen = false, lastTod = nil, held = nil, heldId = nil }
 _G.lef = G
@@ -48,6 +50,7 @@ shop.Bind(getMoney, addMoney, log)
 dealer.Bind(getMoney, addMoney, log)
 bank.Bind(getMoney, addMoney, log, function() return G.day end)
 animals.Bind(getMoney, addMoney, log)
+npc.Bind(getMoney, addMoney, log)
 vehicles.log = log
 coop.Bind(G, {
     log = log,
@@ -99,7 +102,7 @@ function G.Save()
     if not G.char or G.mode ~= "play" then return end
     if coop.IsClient() then
         -- u přítele se ukládá jen vlastní postava (inventář, potřeby); statek ukládá hostitel
-        settings.set(coopKey(), { v = 1, inv = inventory.Serialize(), needs = needs.Serialize(), fp = player.cam.fp })
+        settings.set(coopKey(), { v = 1, inv = inventory.Serialize(), needs = needs.Serialize(), fp = player.cam.fp, npc = npc.Serialize() })
         if settings.save then settings.save() end
         return
     end
@@ -107,7 +110,7 @@ function G.Save()
     local e = env()
     settings.set(saveKey(), { v = 1, money = G.money, day = G.day, tod = e.time_of_day or 8, x = x, z = z, yaw = player.facing,
         fp = player.cam.fp, inv = inventory.Serialize(), needs = needs.Serialize(), farm = farm.Serialize(),
-        vehicles = vehicles.Serialize(), bank = bank.Serialize(), animals = animals.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
+        vehicles = vehicles.Serialize(), bank = bank.Serialize(), animals = animals.Serialize(), npc = npc.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
     if settings.save then settings.save() end
 end
 
@@ -137,9 +140,11 @@ function G.StartGame(char, snap)
         if type(own) == "table" and own.v then
             inventory.Deserialize(own.inv)
             needs.Deserialize(own.needs)
+            npc.Deserialize(own.npc)
         else
             inventory.Reset({ { "scythe", 1 }, { "pitchfork", 1 }, { "bread", 2 }, { "water", 2 } })
             needs.Reset()
+            npc.Deserialize(nil)
         end
         farm.Deserialize(snap.farm, shedSpot())
         vehicles.Deserialize(snap.vehicles)
@@ -155,6 +160,7 @@ function G.StartGame(char, snap)
         player.Create(char, data.x or L.spawn.x, data.z or L.spawn.z, data.yaw or L.spawn.yaw)
         inventory.Deserialize(data.inv)
         needs.Deserialize(data.needs)
+        npc.Deserialize(data.npc)
         farm.Deserialize(data.farm, shedSpot())
         vehicles.Deserialize(data.vehicles)
         bank.Deserialize(data.bank)
@@ -168,6 +174,7 @@ function G.StartGame(char, snap)
         player.Create(char, L.spawn.x, L.spawn.z, L.spawn.yaw)
         inventory.Reset({ { "scythe", 1 }, { "pitchfork", 1 }, { "bread", 2 }, { "water", 2 } })
         needs.Reset()
+        npc.Deserialize(nil)
         farm.Deserialize(nil, shedSpot())
         vehicles.ClearAll()
         bank.Reset()
@@ -179,6 +186,7 @@ function G.StartGame(char, snap)
         log("Louka je za kůlnou. Vezmi kosu (1), drž levé tlačítko a seč.", "#cfe3b8")
     end
     spawnShopkeeper()
+    npc.Spawn()
     seasons.ApplySun(G.day)
     G.mode = "play"
     G.lastTod = env().time_of_day
@@ -191,6 +199,7 @@ function G.ToMenu()
     coop.Leave()
     vehicles.ClearAll()
     animals.ClearAll()
+    npc.Destroy()
     bank.open, dealer.open = false, false
     farm.ClearAll()
     player.Destroy()
@@ -223,6 +232,11 @@ local function interaction()
         return "[E] Přepážka banky – úvěr a spoření", function() bank.open = true end
     end
     if near("dealer", -6.3, 2.2, 2.4) then return "[E] Prodej strojů a servis", function() dealer.open = true end end
+    do
+        local px, _, pz = player.Pos()
+        local np, nfn = npc.Interaction(px, pz, G.day)
+        if np then return np, nfn end
+    end
     local ap, afn = animals.Interaction(G.day)
     if ap then return ap, afn end
     local tractor = vehicles.Nearest(1.6, "drive")
@@ -524,6 +538,88 @@ local function Selftest()
         game.quit()
         return
     end
+    -- etapa 6: vesnice Lipová, sousedé s denním programem, hospoda, zakázky (VOXARIO_SELFTEST_ONLY=village)
+    if only == "village" then
+        settings.set("lef.save.selftest", nil)
+        G.StartGame({ id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" })
+        G.noLook, G.freeCam = true, true
+        G.money = 2000
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(4.0)
+        local function at(t)
+            _G.world.environment({ time_of_day = t })
+            local px, _, pz = player.Pos()
+            npc.Update(1, t, _G.world.weather(), 18, px, pz)
+            npc.Update(1, t, _G.world.weather(), 18, px, pz)
+        end
+        local function look(name, x, y, z, tx, ty, tz, wait)
+            lookFrom(x, world.Height(x, z) + y, z, tx, world.Height(tx, tz) + ty, tz); timer.sleep(wait or 2.0); shot(name)
+        end
+        local function report(t)
+            local parts = {}
+            for _, e in ipairs(npc.list) do parts[#parts + 1] = string.format("%s=%s@%s", e.p.id, e.state, e.at and e.at.place.key or "?") end
+            game.log(string.format("SELFTEST vesnice %.1f h: %s", t, table.concat(parts, " ")))
+        end
+        local pub = world.buildings.pub
+        at(7.6); report(7.6)
+        look("60-vesnice-rano", 86, 3.2, 86, 120, 1.2, 62, 2.5)
+        at(12.0); report(12.0)
+        at(12.8)
+        local j = npc.ByName("josef")
+        look("61-soused-lavicka", j.x + 2.5, 1.6, j.z + 3.8, j.x, 0.9, j.z, 2.0)
+        local v = npc.ByName("vera")
+        local bkx, bkz = world.ToWorld("bank", 1.6, -3.6)
+        local bnk = world.buildings.bank
+        lookFrom(bkx, bnk.y + 1.8, bkz, v.x, bnk.y + 1.0, v.z); timer.sleep(2.0); shot("62-banka-urednice")
+        at(19.6); report(19.6)
+        local gx, gz = world.ToWorld("pub", 0, 15)
+        look("63-hospoda-predzahradka", gx + 5, 2.6, gz, pub.x - 1, 0.8, pub.z - 7.5, 2.5)
+        local ix, iz = world.ToWorld("pub", -6.5, 4.2)
+        local tx, tz = world.ToWorld("pub", 4.2, -3.6)
+        lookFrom(ix, pub.y + 1.9, iz, tx, pub.y + 1.2, tz); timer.sleep(2.0); shot("64-hospoda-vycep")
+        at(22.2); report(22.2)
+        look("65-vesnice-noc", 86, 4.0, 88, 110, 1.5, 60, 2.5)
+        -- rozhovor a zakázka: hráč u Josefa na lavičce (den s nabídkou)
+        at(12.0)
+        local day = 1
+        while not npc.Offer(j, day) do day = day + 1 end
+        G.day = day
+        player.Teleport(j.x + 1.2, j.z + 1.4, 200)
+        G.freeCam = false
+        timer.sleep(1.0)
+        local px, _, pz = player.Pos()
+        local prompt, fn = npc.Interaction(px, pz, G.day)
+        game.log("SELFTEST vesnice: " .. tostring(prompt))
+        if fn then fn() end
+        timer.sleep(1.2)
+        shot("66-rozhovor")
+        local o = npc.Offer(j, day)
+        npc.jobs[j.p.id] = o
+        inventory.Add(o.item, o.n)
+        local before = G.money
+        local ok = npc.Deliver(j, day)
+        game.log(string.format("SELFTEST zakázka: %s, předáno %s, odměna %.2f €, vztah %d", o.what, tostring(ok), G.money - before,
+            npc.rel.josef or 0))
+        npc.Close()
+        -- hospoda: objednávka u výčepu
+        at(19.6)
+        local bx, bz = world.ToWorld("pub", 4.2, -1.9)
+        player.Teleport(bx, bz, 0)
+        timer.sleep(1.0)
+        px, _, pz = player.Pos()
+        prompt, fn = npc.Interaction(px, pz, G.day)
+        game.log("SELFTEST výčep: " .. tostring(prompt))
+        if fn then fn() end
+        timer.sleep(0.8)
+        shot("67-hospoda-menu")
+        npc.pubOpen = false
+        G.Save()
+        local sv = settings.get("lef.save.selftest")
+        game.log(string.format("SELFTEST vesnice uložena: vztah Josef %s", tostring(((sv or {}).npc or {}).rel and sv.npc.rel.josef)))
+        game.log("SELFTEST hotovo")
+        game.quit()
+        return
+    end
     -- etapa 4: zvířata ve výběhu, pes u hráče, dojení, obchod se zvířaty (VOXARIO_SELFTEST_ONLY=animals)
     if only == "animals" then   -- v CI samostatný krok (po návratu do menu se software Vulkan extrémně zpomalí)
         settings.set("lef.save.selftest", nil)
@@ -820,7 +916,7 @@ function on_start()
 end
 
 local function overlay()
-    return G.menuOpen or options.open or shop.open or bank.open or dealer.open or inventory.open or hud.mapOpen
+    return G.menuOpen or options.open or shop.open or bank.open or dealer.open or inventory.open or hud.mapOpen or npc.IsOpen()
 end
 
 -- ovládání ve stroji (E, H, L, V, T)
@@ -883,7 +979,8 @@ function on_update(dt)
     coop.HandleKeys(typing)
     if not typing then
         if input.pressed("Escape") then
-            if shop.open then shop.open = false
+            if npc.IsOpen() then npc.Close()
+            elseif shop.open then shop.open = false
             elseif bank.open then bank.open = false
             elseif dealer.open then dealer.open = false
             elseif options.open then options.open = false
@@ -942,6 +1039,10 @@ function on_update(dt)
     if G.saveAcc > 2 then G.saveAcc = 0; G.Save() end
     G.tod = tod
     G.weather = w
+    do
+        local px, _, pz = player.Pos()
+        npc.Update(dt, tod, w, G.temp, px, pz)
+    end
 end
 
 
@@ -1030,7 +1131,11 @@ function on_gui()
     inventory.DrawBar()
     inventory.Draw()
     if hud.mapOpen then local x, _, z = player.Pos(); hud.DrawMap(world.Layout, x, z, player.facing) end
+    npc.DrawLabels()
+    npc.DrawJobs()
     shop.Draw()
+    npc.DrawTalk(w, G.temp)
+    npc.DrawPub()
     bank.Draw()
     dealer.Draw()
     coop.DrawLabels()

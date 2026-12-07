@@ -592,7 +592,140 @@ def dealer():
     b.save("dealer")
 
 
+# ------------------------------------------------------------------ vesnice: rodinné domy a hospoda
+def house(name, plaster, roof, W=11.0, D=8.0, porch=True):
+    """Přízemní venkovský dům (W x D) s obytným podkrovím: chodba, obývák s kuchyní, ložnice, koupelna."""
+    b = Builder()
+    x0, x1, z0, z1 = -W / 2, W / 2, -D / 2, D / 2
+    t = 0.4
+    fy = 0.35
+    ceil = fy + 2.7
+    b.box(BRICK, x0 - 0.05, -0.6, z0 - 0.05, x1 + 0.05, 0.3, z1 + 0.05)
+    b.box(FLOOR, x0 + t, 0.3, z0 + t, x1 - t, fy, z1 - t)
+    for i in range(2):
+        b.box(CONCRETE, -1.2, -0.3, z1, 1.2, 0.17 * (i + 1), z1 + 1.0 - i * 0.4)
+    win = lambda c: (c, 1.2, fy + 0.9, fy + 2.3)  # noqa: E731
+    front = [(0.0, 1.0, fy, fy + 2.15), win(-3.2), win(3.2)]
+    back = [win(-3.2), win(0.0), win(3.2)]
+    side = [win(-1.6), win(1.6)]
+    for mat, a, bb in ((plaster, 0.0, 0.22), (WALL_IN, 0.22, t)):
+        wall(b, mat, "x", z1 - bb, z1 - a, x0 + a, x1 - a, 0.3, ceil, front)
+        wall(b, mat, "x", z0 + a, z0 + bb, x0 + a, x1 - a, 0.3, ceil, back)
+        wall(b, mat, "z", x0 + a, x0 + bb, z0 + bb, z1 - bb, 0.3, ceil, side)
+        wall(b, mat, "z", x1 - bb, x1 - a, z0 + bb, z1 - bb, 0.3, ceil, side)
+    for c, w, bot, tp in front[1:]:
+        window(b, "x", z1 - t / 2, c, w, bot, tp, t)
+    for c, w, bot, tp in back:
+        window(b, "x", z0 + t / 2, c, w, bot, tp, t)
+    for c, w, bot, tp in side:
+        window(b, "z", x0 + t / 2, c, w, bot, tp, t)
+        window(b, "z", x1 - t / 2, c, w, bot, tp, t)
+    # příčky: obývák s kuchyní (západ) | chodba | ložnice a koupelna (východ)
+    wall(b, WALL_IN, "z", -1.08, -0.92, z0 + t, z1 - t, fy, ceil, [(2.4, 1.0, fy, fy + 2.1)])
+    wall(b, WALL_IN, "z", 0.92, 1.08, z0 + t, z1 - t, fy, ceil, [(2.4, 1.0, fy, fy + 2.1), (-1.6, 0.9, fy, fy + 2.1)])
+    wall(b, WALL_IN, "x", -0.88, -0.72, 1.08, x1 - t, fy, ceil, [(2.6, 0.8, fy, fy + 2.1)])
+    b.box(FLOOR, x0, ceil, z0, x1, ceil + 0.2, z1)
+    pitch = 42.0
+    rise = (D / 2) * math.tan(math.radians(pitch))
+    gable = [(ceil + 0.2, z0), (ceil + 0.2, z1), (ceil + 0.2 + rise, 0.0)]
+    b.add(prism_x(gable, x0, x0 + 0.3), plaster)
+    b.add(prism_x(gable, x1 - 0.3, x1), plaster)
+    ridge = gable_roof(b, roof, x0, x1, z0, z1, ceil + 0.2, pitch, overhang=0.5)
+    b.box(BRICK, 2.6, ceil, -1.6, 3.2, ridge + 0.8, -1.0)
+    b.box(TIMBER, -0.5, fy, z1 - 0.06, -0.45, fy + 2.15, z1 + 0.85)   # pootevřené dveře
+    if porch:   # lavička před domem
+        b.box(TIMBER, 2.0, 0.0, z1 + 0.6, 3.8, 0.45, z1 + 1.0)
+    # obývák s kuchyní
+    kitchen(b, x0 + t + 0.1, x0 + t + 2.6, z0 + t, fy, 0.62)
+    fridge(b, -1.5, z0 + t + 0.4, fy)
+    table(b, -3.4, 1.4, fy, 1.4, 0.8)
+    for dx in (-0.45, 0.45):
+        chair(b, -3.4 + dx, 2.1, fy, -1)
+        chair(b, -3.4 + dx, 0.7, fy, 1)
+    sofa(b, -4.9, -2.9, 3.0, fy, facing=-1)
+    # ložnice a koupelna
+    bed(b, 3.4, 2.0, fy)
+    wardrobe(b, 4.5, 5.0, -0.4, 0.8, fy, 2.0)
+    b.box(TILE_FLOOR, 1.08, fy, z0 + t, x1 - t, fy + 0.01, -0.88)
+    b.box(CERAMIC, 3.8, fy, z0 + t, 5.0, fy + 0.55, z0 + t + 0.75)    # vana
+    b.box(CERAMIC, 1.4, fy, z0 + t, 1.9, fy + 0.85, z0 + t + 0.45)    # umyvadlo
+    for lx, lz in ((-3.2, 0.0), (0.0, 2.0), (3.2, 2.0), (3.0, -2.6)):
+        ceiling_lamp(b, lx, lz, ceil)
+    b.save(name)
+
+
+def pub():
+    """Venkovská hospoda 16 x 11 m: výčep s pípou, stoly a lavice, kamna, záchody, předzahrádka."""
+    b = Builder()
+    W, D = 16.0, 11.0
+    x0, x1, z0, z1 = -W / 2, W / 2, -D / 2, D / 2
+    t = 0.45
+    fy = 0.3
+    ceil = fy + 3.2
+    b.box(BRICK, x0 - 0.05, -0.6, z0 - 0.05, x1 + 0.05, 0.25, z1 + 0.05)
+    b.box(FLOOR, x0 + t, 0.25, z0 + t, x1 - t, fy, z1 - t)
+    b.box(CONCRETE, -7.0, -0.3, z1, 7.0, 0.12, z1 + 4.5)    # předzahrádka
+    win = lambda c: (c, 1.4, fy + 0.95, fy + 2.5)  # noqa: E731
+    front = [(0.0, 1.4, fy, fy + 2.3), win(-5.5), win(-3.0), win(3.0), win(5.5)]
+    side = [win(-2.5), win(2.0)]
+    PUB_PLASTER = dict(PLASTER, name="omitka hospoda", color=(1.0, 0.93, 0.78))
+    for mat, a, bb in ((PUB_PLASTER, 0.0, 0.25), (WALL_IN, 0.25, t)):
+        wall(b, mat, "x", z1 - bb, z1 - a, x0 + a, x1 - a, 0.25, ceil, front)
+        wall(b, mat, "x", z0 + a, z0 + bb, x0 + a, x1 - a, 0.25, ceil, [(5.0, 1.0, fy, fy + 2.15)])
+        wall(b, mat, "z", x0 + a, x0 + bb, z0 + bb, z1 - bb, 0.25, ceil, side)
+        wall(b, mat, "z", x1 - bb, x1 - a, z0 + bb, z1 - bb, 0.25, ceil, side)
+    for c, w, bot, tp in front[1:]:
+        window(b, "x", z1 - t / 2, c, w, bot, tp, t)
+    for c, w, bot, tp in side:
+        window(b, "z", x0 + t / 2, c, w, bot, tp, t)
+        window(b, "z", x1 - t / 2, c, w, bot, tp, t)
+    b.box(FLOOR, x0, ceil, z0, x1, ceil + 0.25, z1)
+    pitch = 38.0
+    rise = (D / 2) * math.tan(math.radians(pitch))
+    gable = [(ceil + 0.25, z0), (ceil + 0.25, z1), (ceil + 0.25 + rise, 0.0)]
+    b.add(prism_x(gable, x0, x0 + 0.3), PUB_PLASTER)
+    b.add(prism_x(gable, x1 - 0.3, x1), PUB_PLASTER)
+    ridge = gable_roof(b, TILES, x0, x1, z0, z1, ceil + 0.25, pitch)
+    b.box(BRICK, -6.0, ceil, -2.0, -5.3, ridge + 0.9, -1.3)
+    # vývěsní štít nad vchodem (název nese hra jako popisek)
+    b.box(dict(name="sign pub", color=(0.35, 0.12, 0.08), roughness=0.5), -2.4, ceil - 0.75, z1, 2.4, ceil - 0.05, z1 + 0.1)
+    # výčep: pult podél zadní stěny vpravo, pípa, police s lahvemi
+    b.box(TIMBER, 1.5, fy, -3.2, 6.8, fy + 1.05, -2.5)
+    b.box(COUNTER, 1.45, fy + 1.05, -3.25, 6.85, fy + 1.1, -2.45)
+    for i in range(3):
+        b.box(STEEL, 3.0 + i * 0.35, fy + 1.1, -2.95, 3.08 + i * 0.35, fy + 1.55, -2.87)
+    b.box(TIMBER, 1.6, fy + 1.3, z0 + t, 6.8, fy + 2.4, z0 + t + 0.35)
+    for i in range(14):
+        b.box(dict(name="bottle", color=(0.1, 0.25, 0.12), roughness=0.15), 1.8 + i * 0.35, fy + 1.33, z0 + t + 0.1,
+              1.9 + i * 0.35, fy + 1.65, z0 + t + 0.2)
+    for i in range(4):   # barové stoličky
+        b.box(TIMBER, 2.2 + i * 1.2, fy, -2.1, 2.55 + i * 1.2, fy + 0.75, -1.75)
+    # stoly s lavicemi (lokál)
+    for tx, tz in ((-5.6, -2.6), (-5.6, 1.4), (-2.2, -2.6), (-2.2, 1.4), (2.6, 1.4), (5.6, 1.4)):
+        table(b, tx, tz, fy, 1.8, 0.8)
+        b.box(TIMBER, tx - 0.9, fy, tz - 0.85, tx + 0.9, fy + 0.45, tz - 0.55)
+        b.box(TIMBER, tx - 0.9, fy, tz + 0.55, tx + 0.9, fy + 0.45, tz + 0.85)
+    stove(b, -7.0, 3.6, fy)
+    # předzahrádka: pivní sety
+    for tx in (-5.0, -1.5, 3.5):
+        table(b, tx, z1 + 2.4, 0.12, 2.0, 0.6)
+        b.box(TIMBER, tx - 1.0, 0.12, z1 + 1.6, tx + 1.0, 0.57, z1 + 1.85)
+        b.box(TIMBER, tx - 1.0, 0.12, z1 + 2.95, tx + 1.0, 0.57, z1 + 3.2)
+    for lx, lz in ((-5.0, -0.6), (-1.5, -0.6), (3.8, -0.6), (4.0, 2.5)):
+        ceiling_lamp(b, lx, lz, ceil)
+    b.save("pub")
+    print(f"  hospoda: hřeben {ridge:.2f} m")
+
+
+def village():
+    house("house_a", dict(PLASTER, name="omitka zluta", color=(1.0, 0.9, 0.66)), TILES)
+    house("house_b", dict(PLASTER, name="omitka bila", color=(0.97, 0.97, 0.95)), dict(TILES, name="tasky tmave", color=(0.55, 0.5, 0.52)))
+    house("house_c", dict(PLASTER, name="omitka zelena", color=(0.82, 0.92, 0.8)), TILES, W=10.0, D=8.0, porch=False)
+    pub()
+
+
 def generate():
+    village()
     bank()
     dealer()
     shop()
@@ -604,4 +737,7 @@ def generate():
 
 
 if __name__ == "__main__":
-    generate()
+    if "--village" in sys.argv:
+        village()
+    else:
+        generate()

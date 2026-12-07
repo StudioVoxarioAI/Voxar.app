@@ -31,6 +31,18 @@ M.Defs = {
     coffee = { name = "Káva v plechovce", kind = "drink", stack = 10, price = 2.1, thirst = 15, energy = 25, desc = "Dodá energii." },
     beer = { name = "Pivo", kind = "drink", stack = 10, price = 1.5, thirst = 25, alcohol = 0.22, desc = "Plzeňský ležák. S alkoholem nejezdi." },
     wine = { name = "Víno", kind = "drink", stack = 5, price = 6.5, thirst = 10, alcohol = 0.45, desc = "Láhev červeného." },
+    -- hospoda U Lípy (na místě)
+    tap_beer = { name = "Točené pivo 0,5 l", kind = "drink", stack = 1, price = 1.9, thirst = 30, alcohol = 0.22,
+                 desc = "Desítka z pípy, s pěnou jak smetana." },
+    tap_lemonade = { name = "Točená limonáda 0,5 l", kind = "drink", stack = 1, price = 1.5, thirst = 35, energy = 6,
+                     desc = "Bylinná limonáda z pípy." },
+    slivovice = { name = "Slivovice 0,04 l", kind = "drink", stack = 1, price = 1.7, thirst = 0, alcohol = 0.3,
+                  desc = "Domácí ze švestek od Svobodů." },
+    goulash = { name = "Guláš s knedlíkem", kind = "food", stack = 1, price = 6.8, hunger = 65, thirst = -8,
+                desc = "Hovězí guláš, šest knedlíků, cibulka." },
+    toast = { name = "Topinka s česnekem", kind = "food", stack = 1, price = 2.4, hunger = 22, desc = "Smažená na sádle." },
+    pickled_sausage = { name = "Utopenec", kind = "food", stack = 1, price = 2.8, hunger = 25, thirst = -5,
+                        desc = "Nakládaný špekáček s cibulí a chlebem." },
     cigarettes = { name = "Cigarety", kind = "smoke", stack = 20, price = 7.0, stress = -25, uses = 20,
                    desc = "Krabička cigaret (20 ks). Kouření škodí zdraví." },
 }
