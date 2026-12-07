@@ -19,6 +19,10 @@ local sin, cos, rad, deg, sqrt, atan, exp, max, min, random, abs = math.sin, mat
 -- výběh (x0, z0, x1, z1) a vrata na východní straně (ke dvoru)
 M.PASTURE = { -86, 30, -46, 66 }
 M.GATE = { -46, 48 }
+-- etapa 7: výběh slepic s kurníkem (pletivo, branka na západní straně) a hnízda na boku kurníku
+M.RUN = { 14, 12, 32, 24 }
+M.RUN_GATE = { 14, 16.5 }
+M.AREAS = { pasture = M.PASTURE, run = M.RUN }
 
 -- druhy: cena (€), seno na den (kg), užitek za den, rychlosti klipů z generátoru (SPEEDS)
 M.Kinds = {
@@ -34,19 +38,47 @@ M.Kinds = {
     pig = { name = "Prase", full = "Prase – bílé ušlechtilé", model = "pig", price = 260, hay = 3, gain = 0.75, start = 35, sellKg = 1.55,
             ref = { Walk = 0.9, Trot = 2.2, Run = 5.5 }, walk = 0.7,
             desc = "Kupuje se jako běhoun (35 kg), dobře krmené přibírá 0,75 kg denně. Prodává se živé podle váhy." },
+    -- etapa 7
+    horse = { name = "Kůň", full = "Kůň – český teplokrevník", model = "horse", price = 3200, hay = 9, ride = true, r = 2.4,
+              ref = { Walk = 1.7, Trot = 4.0, Run = 11.0 }, walk = 1.2,
+              desc = "Klidný hnědák pod sedlo. [E] u koně = nasednout; W krok, Shift klus, Shift + mezerník cval, A/D zatáčení, E sesednout." },
+    ram = { name = "Beran", full = "Beran se stočenými rohy", model = "ram", price = 280, hay = 2.4, product = "wool", per = 0.16,
+            max = 5, min = 2.5, verb = "Ostříhat", ref = { Walk = 1.0, Trot = 2.4, Run = 6.0 }, walk = 0.85,
+            desc = "Mohutnější než ovce, dává víc vlny (160 g denně). Stříhá se od 2,5 kg." },
+    hen = { name = "Slepice", full = "Slepice – hnědá nosnice", model = "hen", price = 9, hay = 0.12, product = "egg", per = 0.85,
+            max = 6, area = "run", r = 0.45, nest = true, bird = true, ref = { Walk = 0.35, Trot = 0.8, Run = 1.8 }, walk = 0.3,
+            desc = "Snáší skoro každý den. Vejce sbíráš [E] u hnízd na boku kurníku. V noci spí v kurníku." },
+    rooster = { name = "Kohout", full = "Kohout", model = "rooster", price = 14, hay = 0.13, area = "run", r = 0.5, bird = true,
+                ref = { Walk = 0.4, Trot = 0.9, Run = 2.0 }, walk = 0.35,
+                desc = "Hlídá slepice a za svítání kokrhá. S kohoutem slepice snášejí o něco víc." },
 }
-M.ORDER = { "cow", "goat", "sheep", "pig" }
+M.ORDER = { "cow", "goat", "sheep", "ram", "pig", "horse", "hen", "rooster" }
 M.DOG_REF = { Walk = 1.2, Trot = 3.0, Run = 8.5 }
 M.DOG_NAME = "Rek"
 
-local function inPasture(x, z)
-    local p = M.PASTURE
-    return x > p[1] + 1.5 and x < p[3] - 1.5 and z > p[2] + 1.5 and z < p[4] - 1.5
+local function areaOf(kind) return M.AREAS[(M.Kinds[kind] or {}).area or "pasture"] end
+
+local function inPasture(x, z, kind)
+    local p = kind and areaOf(kind) or M.PASTURE
+    return x > p[1] + 1.0 and x < p[3] - 1.0 and z > p[2] + 1.0 and z < p[4] - 1.0
 end
 
-local function randomSpot()
-    local p = M.PASTURE
-    return p[1] + 3 + random() * (p[3] - p[1] - 6), p[2] + 3 + random() * (p[4] - p[2] - 6)
+-- kurník uprostřed výběhu slepic: místo, kam slepice nevstupují (mimo lávku)
+local function coopCenter()
+    local b = world.buildings and world.buildings.henhouse
+    if b then return b.x, b.z end
+    return 27, 21
+end
+
+local function randomSpot(kind)
+    local p = kind and areaOf(kind) or M.PASTURE
+    local m = (p == M.RUN) and 1.2 or 3
+    for _ = 1, 8 do
+        local x, z = p[1] + m + random() * (p[3] - p[1] - 2 * m), p[2] + m + random() * (p[4] - p[2] - 2 * m)
+        local cx, cz = coopCenter()
+        if p ~= M.RUN or (x - cx) ^ 2 + (z - cz) ^ 2 > 2.4 * 2.4 then return x, z end
+    end
+    return p[1] + m, p[2] + m
 end
 
 local function play(a, clip, speed, fade)
@@ -78,6 +110,26 @@ function M.BuildPasture()
     M.fence = _G.world.instances("Models/farm/fence.glb", pts, { distance = 400, collider = "capsule", radius = 0.12, height = 1.4 })
 end
 
+-- výběh slepic: pletivo s brankou
+function M.BuildRun()
+    if M.runFence then return end
+    local p = M.RUN
+    local pts = {}
+    local sides = { { p[1], p[2], p[3], p[2] }, { p[3], p[2], p[3], p[4] }, { p[3], p[4], p[1], p[4] }, { p[1], p[4], p[1], p[2] } }
+    for si, s in ipairs(sides) do
+        local dx, dz = s[3] - s[1], s[4] - s[2]
+        local len = sqrt(dx * dx + dz * dz)
+        local n = math.floor(len / 3.0 + 0.5)
+        for i = 0, n - 1 do
+            local t = (i + 0.5) / n
+            local x, z = s[1] + dx * t, s[2] + dz * t
+            local gate = si == 4 and abs(z - M.RUN_GATE[2]) < 1.6
+            if not gate then pts[#pts + 1] = { x, world.Height(x, z), z, deg(atan(dx, dz)) + 90, 1 } end
+        end
+    end
+    M.runFence = _G.world.instances("Models/farm/wire_fence.glb", pts, { distance = 300, collider = "capsule", radius = 0.06, height = 1.25 })
+end
+
 -- ------------------------------------------------------------------ zvířata
 local function spawn(kind, x, z, yaw, data)
     local k = M.Kinds[kind]
@@ -104,12 +156,13 @@ function M.Buy(kind)
     if M.net then
         -- kooperace (host spravuje zvířata): koupi provede hostitel, zvíře dorazí se stavem farmy
         M.net({ a = "buy", kind = kind })
-        M.log(string.format("Koupeno: %s za %s. Přivezou ji do výběhu u stodoly.", k.full, items.Money(k.price)), "#e9c46a")
+        M.log(string.format("Koupeno: %s za %s. Přivezou ji do výběhu.", k.full, items.Money(k.price)), "#e9c46a")
         return
     end
-    local x, z = randomSpot()
+    local x, z = randomSpot(kind)
     spawn(kind, x, z, random() * 360)
-    M.log(string.format("Koupeno: %s za %s. Přivezli ji do výběhu u stodoly.", k.full, items.Money(k.price)), "#e9c46a")
+    M.log(string.format("Koupeno: %s za %s. %s", k.full, items.Money(k.price),
+        k.area == "run" and "Je ve výběhu u kurníku." or "Přivezli ji do výběhu u stodoly."), "#e9c46a")
 end
 
 -- prodejní cena zvířete
@@ -172,7 +225,11 @@ function M.NewDay(day)
     for _, a in ipairs(M.list) do
         if fed then
             a.hungry = 0
-            if a.k.product then a.product = min(a.k.max, a.product + a.k.per) end
+            if a.k.product then
+                local per = a.k.per
+                if a.kind == "hen" and M.Count("rooster") > 0 then per = per * 1.1 end
+                a.product = min(a.k.max, a.product + per)
+            end
             if a.kind == "pig" then
                 a.weight = min(130, a.weight + a.k.gain)
                 a.scale = 0.75 + 0.25 * min(1, a.weight / 110)
@@ -218,6 +275,74 @@ function M.Collect(a)
         items.Defs[k.product].name:lower()), "#cfe3b8")
 end
 
+-- sběr vajec ze všech hnízd
+function M.CollectEggs()
+    local n = 0
+    for _, h in ipairs(M.list) do if h.k.nest then n = n + h.product end end
+    n = math.floor(n + 1e-6)
+    if n < 1 then return end
+    local left = inventory.Add("egg", n)
+    local got = n - left
+    if got <= 0 then M.log("Inventář je plný."); return end
+    local need = got
+    for i, h in ipairs(M.list) do
+        if h.k.nest and need > 0 then
+            local take = min(h.product, need)
+            h.product = h.product - take
+            need = need - take
+            if M.net and take > 0 then M.net({ a = "col", i = i, got = take }) end
+        end
+    end
+    player.Action("PickUp", 1.2)
+    M.log(string.format("Sebráno %d vajec.", got), "#cfe3b8")
+end
+
+-- ------------------------------------------------------------------ jízda na koni (kůň jako „stroj“ pro vehicles)
+local HORSE_VK = { name = "Kůň", short = "koně", seat = { 0.12, 1.45 }, eye = 2.4, horse = true, length = 2.4 }
+M.HORSE_VK = HORSE_VK
+
+function HORSE_VK.Step(v, dt, inp)
+    local a = v.animal
+    local want = 0
+    if inp.throttle > 0 then
+        want = 1.7
+        if input.key("Shift") then want = input.key("Space") and 9.5 or 4.0 end
+    elseif inp.throttle < 0 then want = -0.9 end
+    if M.autoGait then want = M.autoGait end
+    local acc = want > v.v and 2.6 or 4.5
+    v.v = v.v + max(-acc * dt, min(acc * dt, want - v.v))
+    local turn = (55 - min(30, abs(v.v) * 3)) * inp.steer
+    v.yaw = v.yaw + turn * dt
+    local f = rad(v.yaw)
+    local fx, fz = sin(f), cos(f)
+    local step = v.v * dt
+    if abs(step) > 1e-4 then
+        local dir = step > 0 and 1 or -1
+        local hit = physics.raycast(v.x, v.y + 1.0, v.z, fx * dir, 0, fz * dir, abs(step) + 1.3, v.id)
+        if hit and hit.distance and hit.entity ~= (player.body) then v.v = 0; step = 0 end
+    end
+    v.x, v.z = v.x + fx * step, v.z + fz * step
+    v.y = world.Height(v.x, v.z)
+    a.x, a.y, a.z, a.yaw = v.x, v.y, v.z, v.yaw
+    a.ridden = game.time()
+    entity.set_position(a.id, a.x, a.y, a.z)
+    entity.set_rotation(a.id, 0, a.yaw, 0)
+    local sp = abs(v.v)
+    if sp > 6 then play(a, "Run", sp / a.k.ref.Run); v.gait = "cval"
+    elseif sp > 2.6 then play(a, "Trot", sp / a.k.ref.Trot); v.gait = "klus"
+    elseif sp > 0.2 then play(a, "Walk", max(0.5, sp / a.k.ref.Walk)); v.gait = v.v < 0 and "couvá" or "krok"
+    else play(a, "Idle"); v.gait = "stojí" end
+end
+
+function M.Ride(a)
+    local vehicles = require("lef.vehicles")
+    local v = { animal = a, id = a.id, x = a.x, y = a.y, z = a.z, yaw = a.yaw, v = 0, k = HORSE_VK, kind = "horse_ride" }
+    a.ridden = game.time()
+    a.state = "idle"
+    vehicles.Enter(v)
+    M.log("W krok, Shift klus, Shift + mezerník cval, A/D zatáčení, E sesednout.", "#cfe3b8")
+end
+
 -- prompt [E] pro hlavní smyčku
 function M.Interaction(day)
     local px, _, pz = player.Pos()
@@ -226,9 +351,25 @@ function M.Interaction(day)
             return string.format("[E] Nakrmit zvířata (%.0f kg sena ze stodoly)", M.FeedNeed()), function() M.Feed(day) end
         end
     end
+    -- hnízda na boku kurníku: vejce ode všech slepic
+    if world.buildings and world.buildings.henhouse then
+        local nx, nz = world.ToWorld("henhouse", 1.75, 0)
+        if (px - nx) ^ 2 + (pz - nz) ^ 2 < 1.6 * 1.6 then
+            local eggs = 0
+            for _, h in ipairs(M.list) do if h.k.nest then eggs = eggs + h.product end end
+            if math.floor(eggs) >= 1 then
+                return string.format("[E] Sebrat vejce z hnízd (%d ks)", math.floor(eggs)), function() M.CollectEggs() end
+            end
+            return M.Count("hen") > 0 and "Hnízda jsou prázdná – slepice snesou zítra" or "Kurník – kup slepice ve výkupně", nil
+        end
+    end
     local a = M.Nearest(2.4)
+    if a and a.k.ride and not a.ridden then
+        if M.net then return "Na koni může jezdit hostitel hry", nil end
+        return "[E] Nasednout na koně", function() M.Ride(a) end
+    end
     if a then
-        if a.k.product and a.product >= (a.k.min or 0.5) then
+        if a.k.product and not a.k.nest and a.product >= (a.k.min or 0.5) then
             return string.format("[E] %s: %s (%.1f %s)", a.k.verb, a.k.name:lower(), a.product, items.Defs[a.k.product].unit),
                 function() M.Collect(a) end
         end
@@ -246,6 +387,18 @@ end
 -- chování ve výběhu: pastva, stání, chůze k novému místu, v noci a v dešti ležení
 local function think(a, night, rain)
     a.timer = 3 + random() * 7
+    if a.k.bird and night then
+        -- slepice jdou spát do kurníku (po lávce)
+        a.state = "walk"
+        a.tx, a.tz = world.ToWorld("henhouse", 0.6, 2.4)
+        a.roost = true
+        a.timer = 60
+        return
+    end
+    if a.k.bird and rain > 0.5 and random() < 0.7 then
+        a.state = "lie"; a.timer = 15 + random() * 20   -- schoulené pod stříškou kurníku
+        return
+    end
     if night or (rain > 0.4 and random() < 0.6) then
         a.state = "lie"; a.timer = 20 + random() * 30
         return
@@ -255,12 +408,54 @@ local function think(a, night, rain)
     elseif r < 0.65 then a.state = "idle"
     else
         a.state = "walk"
-        a.tx, a.tz = randomSpot()
+        a.tx, a.tz = randomSpot(a.kind)
         a.timer = 30
     end
 end
 
-local function updateAnimal(a, dt, night, rain, near)
+local function setHidden(a, h)
+    if (a.hidden or false) ~= h then entity.set_visible(a.id, not h); a.hidden = h end
+end
+
+local function updateAnimal(a, dt, night, rain, near, tod)
+    if a.ridden and game.time() - a.ridden < 0.25 then return end
+    a.ridden = nil
+    -- kůň po sesednutí mimo výběh: dojde zpátky přes vrata
+    if not a.k.area and not inPasture(a.x, a.z) and not a.homing then
+        a.homing = 1
+        a.state = "walk"
+        a.tx, a.tz = M.GATE[1] + 4, M.GATE[2]
+        a.timer = 120
+    end
+    if a.homing then
+        local dx, dz = a.tx - a.x, a.tz - a.z
+        if dx * dx + dz * dz < 1.0 then
+            if a.homing == 1 then a.homing = 2; a.tx, a.tz = M.GATE[1] - 4, M.GATE[2]
+            else a.homing = nil; a.state = "idle"; a.timer = 2 end
+        end
+        a.state = "walk"
+        a.timer = math.max(a.timer, 5)
+    end
+    -- slepice v kurníku (noc): schované, ráno vyjdou po lávce
+    if a.roosting then
+        if night then setHidden(a, true); return end
+        a.roosting = nil; a.roost = nil
+        a.x, a.z = world.ToWorld("henhouse", 0.6, 2.6)
+        setHidden(a, false)
+        a.state = "idle"; a.timer = random() * 3
+    end
+    -- kohout za svítání kokrhá
+    if a.kind == "rooster" and tod and tod > 5.0 and tod < 6.5 and (a.crowT or 0) <= 0 and random() < dt * 0.05 then
+        a.crowT = 40
+        a.callT = 2.0
+        if anim then anim.play(a.id, "Call", 0.2, false); a.clip = "Call" end
+    end
+    if a.crowT then a.crowT = a.crowT - dt end
+    if a.callT then
+        a.callT = a.callT - dt
+        if a.callT > 0 then return end
+        a.callT = nil
+    end
     a.timer = a.timer - dt
     if a.collectT then
         a.collectT = a.collectT - dt
@@ -272,7 +467,8 @@ local function updateAnimal(a, dt, night, rain, near)
     if a.state == "walk" then
         local dx, dz = a.tx - a.x, a.tz - a.z
         local d = sqrt(dx * dx + dz * dz)
-        if d < 0.6 then a.state = "graze"; a.timer = 4 + random() * 6
+        if d < 0.6 and a.roost then a.roosting = true; a.state = "roost"; setHidden(a, true); return
+        elseif d < (a.k.bird and 0.25 or 0.6) then a.state = "graze"; a.timer = 4 + random() * 6
         else
             speed = a.k.walk * (a.hungry > 0 and 1.15 or 1)
             local want = deg(atan(dx, dz))
@@ -288,16 +484,25 @@ local function updateAnimal(a, dt, night, rain, near)
         if b ~= a then
             local dx, dz = a.x - b.x, a.z - b.z
             local d2 = dx * dx + dz * dz
-            local r = 1.6
-            if d2 < r * r and d2 > 1e-4 then
+            local r = ((a.k.r or 1.6) + (b.k.r or 1.6)) * 0.5
+            if d2 < r * r and d2 > 1e-4 and not b.hidden then
                 local d = sqrt(d2)
                 a.x, a.z = a.x + dx / d * (r - d) * 0.5, a.z + dz / d * (r - d) * 0.5
             end
         end
     end
-    local p = M.PASTURE
-    a.x = max(p[1] + 1.5, min(p[3] - 1.5, a.x))
-    a.z = max(p[2] + 1.5, min(p[4] - 1.5, a.z))
+    if not a.homing then
+        local p = areaOf(a.kind)
+        local m = a.k.area and 0.5 or 1.5
+        a.x = max(p[1] + m, min(p[3] - m, a.x))
+        a.z = max(p[2] + m, min(p[4] - m, a.z))
+        if a.k.area == "run" and not a.roost then   -- kolem kurníku
+            local cx, cz = coopCenter()
+            local dx, dz = a.x - cx, a.z - cz
+            local dd = sqrt(dx * dx + dz * dz)
+            if dd < 1.9 and dd > 1e-3 then a.x, a.z = cx + dx / dd * 1.9, cz + dz / dd * 1.9 end
+        end
+    end
     a.y = world.Height(a.x, a.z)
     if near then
         entity.set_position(a.id, a.x, a.y, a.z)
@@ -319,11 +524,40 @@ function M.SpawnDog(x, z, yaw)
     play(M.dog, "Idle")
 end
 
-local function updateDog(dt, driving)
+local function updateDog(dt, driving, night)
     local d = M.dog
     if not d then return end
     local px, py, pz = player.Pos()
     local feet = py - 1.0
+    -- v noci, když je hráč doma na statku, spí pes v boudě
+    local dh = world.buildings and world.buildings.doghouse
+    if night and dh and not driving and (px - dh.x) ^ 2 + (pz - dh.z) ^ 2 < 45 * 45 and not M.dogFollow then
+        local ix, iz = world.ToWorld("doghouse", 0, -0.05)
+        local ox, oz = world.ToWorld("doghouse", 0, 1.6)
+        local tx, tz = d.inKennel and ix or ox, d.inKennel and iz or oz
+        local dx, dz = tx - d.x, tz - d.z
+        local dist = sqrt(dx * dx + dz * dz)
+        if dist > 0.15 then
+            local sp = min(dist > 8 and 6.5 or 3.0, dist * 2 + 0.6)
+            d.yaw = d.yaw + (((deg(atan(dx, dz))) - d.yaw + 540) % 360 - 180) * (1 - exp(-8 * dt))
+            d.x, d.z = d.x + dx / dist * min(dist, sp * dt), d.z + dz / dist * min(dist, sp * dt)
+            play(d, sp > 4.5 and "Run" or sp > 2.2 and "Trot" or "Walk")
+        elseif not d.inKennel then d.inKennel = true
+        else
+            d.yaw = d.yaw + (((dh.yaw + 180) - d.yaw + 540) % 360 - 180) * (1 - exp(-3 * dt))
+            play(d, "Lie", 1, 0.8)
+        end
+        d.y = dh.y + (d.inKennel and dist < 0.6 and 0.1 or 0)
+        if not d.inKennel then d.y = world.Height(d.x, d.z) end
+        entity.set_position(d.id, d.x, d.y, d.z)
+        entity.set_rotation(d.id, 0, d.yaw, 0)
+        d.sleeping = d.inKennel
+        return
+    end
+    if d.inKennel then
+        d.inKennel = nil; d.sleeping = nil
+        d.x, d.z = world.ToWorld("doghouse", 0, 1.4)
+    end
     if driving then
         -- čeká, sedí; když se stroj vzdálí, běží za ním jen kousek, pak sedí na místě
         d.waiting = true
@@ -400,6 +634,7 @@ function M.ApplyNet(list, fedDay)
         for _, a in ipairs(M.list) do entity.destroy(a.id) end
         M.list = {}
         M.BuildPasture()
+        M.BuildRun()
         for _, e in ipairs(list) do
             if M.Kinds[e[1]] then spawn(e[1], e[2], e[3], e[4], { product = e[6], hungry = e[7], weight = e[8] }) end
         end
@@ -430,6 +665,7 @@ local function updateRemote(a, dt)
     entity.set_position(a.id, a.x, a.y, a.z)
     entity.set_rotation(a.id, 0, a.yaw, 0)
     if a.collectT then a.collectT = a.collectT - dt; if a.collectT <= 0 then a.collectT = nil end; play(a, "Idle"); return end
+    setHidden(a, a.state == "roost")
     if a.state == "walk" then play(a, "Walk", max(0.6, min(1.4, d / 1.2)))
     elseif a.state == "graze" then play(a, "Graze")
     elseif a.state == "lie" then play(a, "Lie", 1, 1.2)
@@ -462,13 +698,14 @@ function M.Update(dt, tod, weather, driving)
         return
     end
     local night = tod < 5.5 or tod > 21.0
+    M.night = night
     local rain = (weather and weather.rain_now) or 0
     local px, _, pz = player.Pos()
     for _, a in ipairs(M.list) do
         local near = (a.x - px) ^ 2 + (a.z - pz) ^ 2 < 260 * 260
-        updateAnimal(a, dt, night, rain, near)
+        updateAnimal(a, dt, night, rain, near, tod)
     end
-    updateDog(dt, driving)
+    updateDog(dt, driving, night)
 end
 
 -- ------------------------------------------------------------------ uložení
@@ -491,12 +728,13 @@ end
 function M.Deserialize(d, px, pz)
     M.ClearAll()
     M.BuildPasture()
+    M.BuildRun()
     if type(d) == "table" then
         M.fedDay = tonumber(d.fedDay) or 0
         for _, e in ipairs(d.list or {}) do
             if M.Kinds[e.kind] then
                 local x, z = tonumber(e.x), tonumber(e.z)
-                if not x or not inPasture(x, z) then x, z = randomSpot() end
+                if not x or not inPasture(x, z, e.kind) then x, z = randomSpot(e.kind) end
                 spawn(e.kind, x, z, tonumber(e.yaw) or 0, e)
             end
         end
@@ -508,7 +746,9 @@ end
 function M.NewGame(px, pz)
     M.ClearAll()
     M.BuildPasture()
+    M.BuildRun()
     for _ = 1, 2 do local x, z = randomSpot(); spawn("goat", x, z, random() * 360) end
+    for _ = 1, 3 do local x, z = randomSpot("hen"); spawn("hen", x, z, random() * 360) end
     M.fedDay = 1
     M.SpawnDog(px + 1.5, pz + 1.5, 0)
 end

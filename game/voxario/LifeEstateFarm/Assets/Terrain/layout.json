@@ -129,6 +129,24 @@
    "yaw": 180.0,
    "r": 7.5,
    "name": "Lipová č. p. 7"
+  },
+  {
+   "id": "doghouse",
+   "model": "Models/farm/doghouse.glb",
+   "x": -9.0,
+   "z": 12.5,
+   "yaw": 90.0,
+   "r": 1.2,
+   "name": "Psí bouda"
+  },
+  {
+   "id": "henhouse",
+   "model": "Models/farm/henhouse.glb",
+   "x": 27.0,
+   "z": 21.0,
+   "yaw": 270.0,
+   "r": 2.2,
+   "name": "Kurník"
   }
  ],
  "meadows": [
@@ -63377,15 +63395,15 @@
   ],
   [
    "tree_2",
-   16.0,
-   18.0,
+   37.0,
+   21.0,
    200.0,
    1.4
   ],
   [
    "tree_0",
-   32.0,
-   12.0,
+   37.0,
+   8.0,
    120.0,
    1.5
   ]

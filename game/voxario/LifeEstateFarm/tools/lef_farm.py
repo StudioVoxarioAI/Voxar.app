@@ -724,7 +724,95 @@ def village():
     pub()
 
 
+# ------------------------------------------------------------------ etapa 7: psí bouda, kurník, pletivo
+def doghouse():
+    """Psí bouda 1,3 x 1,0 m se sedlovou stříškou, vchod zepředu (+z), deka uvnitř."""
+    b = Builder()
+    W, D, H = 1.3, 1.0, 0.85
+    x0, x1, z0, z1 = -W / 2, W / 2, -D / 2, D / 2
+    t = 0.04
+    b.box(TIMBER, x0, 0.0, z0, x1, 0.1, z1)                      # podlaha na hranolech
+    door = [(0.0, 0.46, 0.1, 0.68)]
+    wall(b, PLANKS, "x", z1 - t, z1, x0, x1, 0.1, H, door)
+    wall(b, PLANKS, "x", z0, z0 + t, x0, x1, 0.1, H)
+    wall(b, PLANKS, "z", x0, x0 + t, z0 + t, z1 - t, 0.1, H)
+    wall(b, PLANKS, "z", x1 - t, x1, z0 + t, z1 - t, 0.1, H)
+    gable = [(H, z0), (H, z1), (H + 0.38, 0.0)]
+    b.add(prism_x(gable, x0, x0 + t), PLANKS)
+    b.add(prism_x(gable, x1 - t, x1), PLANKS)
+    gable_roof(b, dict(PLANKS, name="prkna strecha", color=(0.42, 0.3, 0.22)), x0 - 0.1, x1 + 0.1, z0, z1, H, 37.0,
+               overhang=0.12, thick=0.04)
+    b.box(dict(FABRIC, name="deka", color=(0.45, 0.2, 0.15)), x0 + 0.1, 0.1, z0 + 0.1, x1 - 0.1, 0.14, z1 - 0.2)
+    b.box(STEEL, 0.5, 0.0, z1 + 0.15, 0.78, 0.08, z1 + 0.43)    # miska
+    b.save("doghouse")
+
+
+def henhouse():
+    """Kurník 2,6 x 2,0 m na nožkách: dvířka s lávkou, okénko, hřady, snášková hnízda na boku, sedlová střecha."""
+    b = Builder()
+    W, D = 2.6, 2.0
+    x0, x1, z0, z1 = -W / 2, W / 2, -D / 2, D / 2
+    t = 0.05
+    fy = 0.55
+    H = fy + 1.5
+    for x in (x0 + 0.1, x1 - 0.1):
+        for z in (z0 + 0.1, z1 - 0.1):
+            b.box(TIMBER, x - 0.06, 0.0, z - 0.06, x + 0.06, fy, z + 0.06)
+    b.box(PLANKS, x0, fy, z0, x1, fy + 0.06, z1)
+    front = [(0.6, 0.34, fy + 0.06, fy + 0.5), (-0.6, 0.5, fy + 0.7, fy + 1.15)]
+    wall(b, PLANKS, "x", z1 - t, z1, x0, x1, fy, H, front)
+    wall(b, PLANKS, "x", z0, z0 + t, x0, x1, fy, H, [(0.0, 0.7, fy + 0.06, fy + 1.4)])   # zadní dveře pro sběr vajec
+    wall(b, PLANKS, "z", x0, x0 + t, z0 + t, z1 - t, fy, H)
+    wall(b, PLANKS, "z", x1 - t, x1, z0 + t, z1 - t, fy, H)
+    window(b, "x", z1 - t / 2, -0.6, 0.5, fy + 0.7, fy + 1.15, t)
+    b.box(PLANKS, -0.38, fy + 0.06, z0 - 0.04, 0.38, fy + 1.42, z0)                   # zadní dvířka (zavřená)
+    gable = [(H, z0), (H, z1), (H + 0.6, 0.0)]
+    b.add(prism_x(gable, x0, x0 + t), PLANKS)
+    b.add(prism_x(gable, x1 - t, x1), PLANKS)
+    gable_roof(b, TILES, x0 - 0.15, x1 + 0.15, z0, z1, H, 31.0, overhang=0.25, thick=0.08)
+    # lávka s příčkami od dvířek na zem
+    ang = math.degrees(math.atan2(fy, 1.2))
+    m = box(0.32, 0.03, math.hypot(1.2, fy)).rotate(ang, 0, 0).translate(0.6, fy / 2 + 0.03, z1 + 0.6)
+    b.add(m, TIMBER)
+    for i in range(5):
+        zz = z1 + 0.15 + i * 0.22
+        yy = fy - (zz - z1) / 1.2 * fy + 0.05
+        b.box(TIMBER, 0.45, yy, zz - 0.015, 0.75, yy + 0.025, zz + 0.015)
+    # snášková hnízda na boku (bedýnka se stříškou)
+    b.box(PLANKS, x1, fy + 0.3, -0.6, x1 + 0.45, fy + 0.75, 0.6)
+    m = box(0.6, 0.04, 1.3).rotate(0, 0, -20).translate(x1 + 0.22, fy + 0.84, 0.0)
+    b.add(m, dict(PLANKS, name="prkna strecha", color=(0.42, 0.3, 0.22)))
+    # hřady a sláma uvnitř
+    for zz in (-0.45, 0.15):
+        b.box(TIMBER, x0 + 0.1, fy + 0.65 + (zz + 0.45) * 0.4, zz - 0.03, x1 - 0.1, fy + 0.7 + (zz + 0.45) * 0.4, zz + 0.03)
+    b.box(dict(LINEN, name="slama", color=(0.78, 0.66, 0.36)), x0 + t, fy + 0.06, z0 + t, x1 - t, fy + 0.1, z1 - t)
+    b.save("henhouse")
+
+
+def wire_fence():
+    """Pole pletiva 3 m (výška 1,2 m) pro výběh slepic: dva kůly, horní lať a drátěná oka 10 cm."""
+    b = Builder()
+    for x in (-1.5, 1.5):
+        b.add(cylinder(0.05, 0.05, 1.25, seg=8).translate(x, 0.5, 0), TIMBER)
+    b.box(TIMBER, -1.55, 1.18, -0.025, 1.55, 1.24, 0.025)
+    wire = dict(STEEL, name="pletivo", color=(0.5, 0.52, 0.5), roughness=0.5, metallic=0.8)
+    for i in range(31):
+        x = -1.5 + i * 0.1
+        b.box(wire, x - 0.004, 0.02, -0.004, x + 0.004, 1.18, 0.004)
+    for j in range(12):
+        y = 0.04 + j * 0.1
+        b.box(wire, -1.5, y - 0.004, -0.004, 1.5, y + 0.004, 0.004)
+    b.save("wire_fence")
+
+
+def animals_props():
+    doghouse()
+    henhouse()
+    wire_fence()
+
+
 def generate():
+    animals_props()
     village()
     bank()
     dealer()
@@ -739,5 +827,7 @@ def generate():
 if __name__ == "__main__":
     if "--village" in sys.argv:
         village()
+    elif "--animals" in sys.argv:
+        animals_props()
     else:
         generate()

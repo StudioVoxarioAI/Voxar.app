@@ -43,7 +43,7 @@ jobs:
   selftest:
     name: Samotest (Linux, software Vulkan)
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 120
     outputs:
       version: ${{ steps.ver.outputs.version }}
     steps:
@@ -104,6 +104,15 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           if grep -E "Script error|disabled after repeated errors" village.log; then echo "::error::Chyba skriptu"; exit 1; fi
           grep -q "SELFTEST hotovo" village.log || { echo "::error::Samotest vesnice nedoběhl"; exit 1; }
+      - name: Samotest (dvůr – koně, slepice, beran, psí bouda)
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP"
+          VOXARIO_SELFTEST_ONLY=farmyard VOXARIO_NO_AUDIO=1 timeout 1200 xvfb-run -a -s "-screen 0 1600x900x24" ./game/LifeEstateFarm --selftest "$GITHUB_WORKSPACE/selftest" 2>&1 | tee "$GITHUB_WORKSPACE/farmyard.log"
+          cd "$GITHUB_WORKSPACE"
+          if grep -E "Script error|disabled after repeated errors" farmyard.log; then echo "::error::Chyba skriptu"; exit 1; fi
+          grep -q "SELFTEST hotovo" farmyard.log || { echo "::error::Samotest dvora nedoběhl"; exit 1; }
+          grep -q "pes v boudě true" farmyard.log || { echo "::error::Pes v noci není v boudě"; exit 1; }
       - name: Samotest (hra s přítelem – dvě instance)
         run: |
           cd "$RUNNER_TEMP"
