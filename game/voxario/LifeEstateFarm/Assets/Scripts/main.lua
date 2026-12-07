@@ -658,7 +658,7 @@ local function Selftest()
         story.Close(); timer.sleep(0.6); shot("115-dopis-deda")
         story.Close(); story.open = true; timer.sleep(0.6); shot("116-denik"); story.open = false
         -- stavebniny
-        player.Teleport(world.ToWorld("shop", -2.6, 5.0))
+        do local qx, qz = world.ToWorld("shop", -2.6, 5.0); player.Teleport(qx, qz, 0) end
         shop.open = true; timer.sleep(1.0); shot("117-stavebniny"); shop.open = false
         for k, n in pairs({ tasky = 6, late = 4, okno = 2, malta = 9, barva = 2, okap = 1 }) do build.BuyMaterial(k, n) end
         -- oprava na místě
@@ -681,6 +681,7 @@ local function Selftest()
         lookL("119-opraveny-zezadu", 6, 4.0, -17, 2, 4.0, 0, 1.5)
         story.Update(G.StoryCtx()); story.Update(G.StoryCtx()); story.Update(G.StoryCtx())
         game.log("SELFTEST příběh kapitola: " .. story.chapter)
+        story.popup, story.queue = nil, nil
         -- plány a místa pro stavby kolem statku
         local function findSpot(kind, r0)
             for r = r0, 140, 6 do
@@ -760,6 +761,7 @@ local function Selftest()
         G.noHud = false
         build.open = true; build.tab = 2; timer.sleep(0.8); shot("127-okno-stavby"); build.open = false
         story.Update(G.StoryCtx())
+        story.popup, story.queue = nil, nil
         story.open = true; timer.sleep(0.6); shot("128-denik-dal"); story.open = false
         local ser = build.Serialize()
         local n = #build.sites

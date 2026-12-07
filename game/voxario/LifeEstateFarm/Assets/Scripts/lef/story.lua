@@ -14,7 +14,7 @@ local LETTERS = {
     notar = function() return {
         from = "JUDr. Pavel Kratochvíl, notář v Kamenici",
         title = "Dědictví",
-        text = g("Vážený pane ", "Vážená paní ") .. (M.name or "") .. ",\n\n" ..
+        text = g("Vážený pane", "Vážená paní") .. ",\n\n" ..
             "s lítostí Vám oznamuji, že Váš dědeček František " .. (M.surname or "") .. " zemřel ve věku 84 let. " ..
             "Podle jeho závěti " .. g("jste jediným dědicem", "jste jedinou dědičkou") .. " statku u Kamenice: obytný dům, " ..
             "stodola, kůlna a louky.\n\nUpozorňuji, že statek je poslední roky zanedbaný – střecha zatéká, okna jsou rozbitá " ..
