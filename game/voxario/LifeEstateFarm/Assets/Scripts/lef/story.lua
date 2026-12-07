@@ -43,7 +43,7 @@ local LETTERS = {
             "Slíbil jsem jí, že ho postavím, až splatíme traktor. Nikdy jsem se k tomu nedostal.\n\n" ..
             "(Plány skleníku i ostatních staveb prodávají v obchodě – záložka Stavebniny. Postavíš je přes [B].)" }
     end,
-    skleník = function() return {
+    sklenik = function() return {
         from = "Věra Dvořáková",
         title = "Pozdrav od sousedky",
         text = "To je ale krásný skleník! Marie by plakala radostí. Josef říká, že bys měl" .. g("", "a") ..
@@ -99,7 +99,7 @@ local CH = {
           { "Kup plán skleníku (obchod → Stavebniny)", function(c) return c.build.plans.greenhouse or c.build.Count("greenhouse") > 0 end },
           { "Postav skleník (základy, konstrukce, zasklení)", function(c) return c.build.Built("greenhouse") end },
           { "Skliď první zeleninu", function() return M.flags.veg end },
-      }, reward = 400, letter = "skleník" },
+      }, reward = 400, letter = "sklenik" },
     { title = "Vlastní pole", text = "Louky nestačí. V bance v Lipové prodávají pozemky, v Kamenici stroje.",
       goals = {
           { "Kup pozemek (banka → Pozemky)", function(c)
