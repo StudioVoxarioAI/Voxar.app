@@ -264,7 +264,7 @@ function M.Snapshot()
     local hx, _, hz = player.Pos()
     return { v = VERSION, money = G.money, day = G.day, tod = e.time_of_day or 8, snow = w.snow_cover or 0, wet = w.wetness or 0,
              weather = G.lastWeather, clouds = G.lastClouds, farm = farm.Serialize(), vehicles = vehicles.Serialize(),
-             animals = animals.Serialize(), crops = crops.Serialize(), players = list, hx = r1(hx), hz = r1(hz) }
+             animals = animals.Serialize(), crops = crops.Serialize(), rail = require("lef.rail").Serialize(), players = list, hx = r1(hx), hz = r1(hz) }
 end
 
 local function economy()
