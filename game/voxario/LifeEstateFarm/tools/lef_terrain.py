@@ -40,6 +40,16 @@ LAYOUT = {
          "name": "Stroje a auta – prodej a servis"},
         {"id": "bank", "model": "Models/farm/bank.glb", "x": 104.0, "z": 96.0, "yaw": 180.0, "r": 8.5,
          "name": "Venkovská banka"},
+        # vesnice Lipová u silnice (etapa 6): hospoda a domy sousedů
+        {"id": "pub", "model": "Models/farm/pub.glb", "x": 58.0, "z": 101.0, "yaw": 180.0, "r": 11.0,
+         "name": "Hospoda U Lípy"},
+        {"id": "dum_1", "model": "Models/farm/house_a.glb", "x": 72.0, "z": 58.0, "yaw": 0.0, "r": 7.5, "name": "Lipová č. p. 1"},
+        {"id": "dum_2", "model": "Models/farm/house_b.glb", "x": 100.0, "z": 58.0, "yaw": 0.0, "r": 7.5, "name": "Lipová č. p. 2"},
+        {"id": "dum_3", "model": "Models/farm/house_c.glb", "x": 128.0, "z": 58.0, "yaw": 0.0, "r": 7.5, "name": "Lipová č. p. 3"},
+        {"id": "dum_4", "model": "Models/farm/house_a.glb", "x": 172.0, "z": 58.0, "yaw": 0.0, "r": 7.5, "name": "Lipová č. p. 4"},
+        {"id": "dum_5", "model": "Models/farm/house_b.glb", "x": 248.0, "z": 100.0, "yaw": 180.0, "r": 7.5, "name": "Lipová č. p. 5"},
+        {"id": "dum_6", "model": "Models/farm/house_c.glb", "x": 272.0, "z": 100.0, "yaw": 180.0, "r": 7.5, "name": "Lipová č. p. 6"},
+        {"id": "dum_7", "model": "Models/farm/house_a.glb", "x": 296.0, "z": 100.0, "yaw": 180.0, "r": 7.5, "name": "Lipová č. p. 7"},
     ],
     # louky na sečení (obdélníky x0, z0, x1, z1) a pastvina
     "meadows": [
