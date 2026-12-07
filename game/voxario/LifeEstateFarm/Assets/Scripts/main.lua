@@ -1857,7 +1857,7 @@ end
 local function pauseMenu()
     local sw, sh = ui.screen()
     ui.fade(0.55, "#000000")
-    local w, h = 460, 538
+    local w, h = 460, 606
     local x, y = sw / 2 - w / 2, sh / 2 - h / 2
     ui.rect(x, y, w, h, "#0f1411f4", 12)
     ui.font("h1"); ui.text(sw / 2, y + 24, "Pauza", { align = "center", size = 38, color = "#e9c46a" }); ui.pop_font()
@@ -1868,6 +1868,7 @@ local function pauseMenu()
         return r
     end
     if b("Pokračovat") then G.menuOpen = false end
+    if b("Ovládání (F1)") then G.menuOpen = false; guide.helpOpen = true end
     if b("Uložit hru") then G.Save(); log("Hra uložena.", "#e9c46a"); G.menuOpen = false end
     if b("Nastavení") then options.open = true end
     if not coop.Active() then
