@@ -102,7 +102,7 @@ function M.Destroy()
     for _, p in ipairs(M.people) do entity.destroy(p.id) end
     if M.fountain then entity.destroy(M.fountain) end
     if M.bus then entity.destroy(M.bus) end
-    if M.lampInst and _G.world.destroy_instances then _G.world.destroy_instances(M.lampInst) end
+    if M.lampInst then entity.destroy(M.lampInst) end
     M.lights, M.stalls, M.people, M.fountain, M.bus, M.lampInst = {}, {}, {}, nil, nil, nil
 end
 
