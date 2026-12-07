@@ -21,6 +21,7 @@ mkdir -p "$out"
 cp "$player" "$out/$exe"
 chmod +x "$out/$exe"
 find "$bin" -maxdepth 1 -type f \( -name "*.dll" -o -name "libnvidia-ngx-dlss.so*" \) -exec cp {} "$out/" \;
+[ -d "$bin/dzn" ] && cp -r "$bin/dzn" "$out/dzn"   # DirectX 12 záloha (Mesa Dozen, jen Windows)
 [ -d "$bin/licenses" ] && cp -r "$bin/licenses" "$out/licenses"
 [ -d "$bin/../share/voxario-studio/licenses" ] && cp -r "$bin/../share/voxario-studio/licenses" "$out/licenses"
 cp -r "$here/Assets" "$out/GameData"
