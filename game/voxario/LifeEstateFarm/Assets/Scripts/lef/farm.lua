@@ -54,14 +54,39 @@ local function swathColor(s)
     return c
 end
 
-function M.SpawnSwath(x, z, yaw, kg, dry, wet)
+-- jednoznačné id řádku (kooperace: řádky se posílají mezi hráči)
+M.uidN = 0
+function M.NewUid()
+    M.uidPrefix = M.uidPrefix or string.format("s%x_", math.floor(game.time() * 1000) % 1048576 + math.random(1, 1e6))
+    M.uidN = M.uidN + 1
+    return M.uidPrefix .. M.uidN
+end
+
+function M.SwathByUid(u)
+    for _, s in ipairs(M.swaths) do if s.u == u then return s end end
+end
+
+-- posečená buňka z jiného počítače (kooperace)
+function M.ApplyCut(mid, k)
+    for _, m in ipairs(world.Layout.meadows) do
+        if m.id == mid and m.nx then
+            m.growth[k] = 0.12
+            local i, j = k % m.nx, floor(k / m.nx)
+            applyCell(m.rect[1] + (i + 0.5) * CELL, m.rect[2] + (j + 0.5) * CELL, 0.12)
+            return
+        end
+    end
+end
+
+function M.SpawnSwath(x, z, yaw, kg, dry, wet, u)
     local y = world.Height(x, z)
-    local s = { x = x, z = z, yaw = yaw, kg = kg, dry = dry or 0, wet = wet or 0 }
+    local s = { x = x, z = z, yaw = yaw, kg = kg, dry = dry or 0, wet = wet or 0, u = u or M.NewUid() }
     s.id = _G.world.spawn("Models/farm/hay_swath.glb", x, y, z, { yaw = yaw, name = "Řádek trávy",
         scale = 0.8 + min(0.5, kg / 12) })
     s.shown = -1
     M.swaths[#M.swaths + 1] = s
     M.ColorSwath(s)
+    if not u and M.OnSwath then M.OnSwath(s) end
     return s
 end
 
@@ -120,6 +145,7 @@ function M.Swing()
                 if g > 0.3 and ddx * ddx + ddz * ddz < 2.0 * 2.0 then
                     got = got + g * 1.0
                     m.growth[k] = 0.12
+                    if M.OnCut then M.OnCut(m.id, k) end
                     applyCell(ccx, ccz, 0.12)
                 end
             end
@@ -154,6 +180,7 @@ function M.MowStrip(cx, cz, fx, fz, width, yaw)
             if k and growthOf(mm, k) > 0.3 then
                 got = got + growthOf(mm, k)
                 mm.growth[k] = 0.12
+                if M.OnCut then M.OnCut(mm.id, k) end
                 applyCell(ccx, ccz, 0.12)
             end
         elseif world.grass then
@@ -210,6 +237,7 @@ function M.UpdateBarrowFill()
         entity.material_color(b.fill, "*", { 1 - 0.45 * green, 1 - 0.2 * green, 1 - 0.6 * green })
         entity.set_scale(b.fill, 0.3 + 0.25 * f, 0.18 + 0.32 * f, 0.36 + 0.15 * f)
     end
+    if M.OnBarrow then M.OnBarrow() end
 end
 
 local function placeBarrow(dt)
@@ -229,7 +257,7 @@ local function placeBarrow(dt)
 end
 
 function M.NearBarrow(r)
-    if not M.barrow then return false end
+    if not M.barrow or M.barrow.netHeld then return false end
     local px, _, pz = player.Pos()
     local dx, dz = M.barrow.x - px, M.barrow.z - pz
     return dx * dx + dz * dz < (r or 2.2) ^ 2
@@ -240,6 +268,7 @@ function M.ToggleBarrow()
     if not b then return end
     b.held = not b.held
     M.Log(b.held and "Vezmeš kolečko. [E] ho zase položí." or "Kolečko stojí.")
+    if M.OnBarrow then M.OnBarrow() end
 end
 
 -- ------------------------------------------------------------------ vidle
@@ -285,6 +314,7 @@ function M.Fork()
     end
     s.kg = s.kg - take
     if s.kg <= 0.05 then M.RemoveSwath(s) else entity.set_scale(s.id, 0.8 + min(0.5, s.kg / 12)) end
+    if M.OnSwathKg then M.OnSwathKg(s) end
     return true, string.format("%s %.1f kg %s", items.Name(kind), take, where)
 end
 
@@ -372,7 +402,7 @@ function M.Serialize()
     local out = { swaths = {}, barnHay = M.barnHay, barnGrass = M.barnGrass, meadows = {} }
     for _, s in ipairs(M.swaths) do
         out.swaths[#out.swaths + 1] = { math.floor(s.x * 10) / 10, math.floor(s.z * 10) / 10, math.floor(s.yaw),
-            math.floor(s.kg * 100) / 100, math.floor(s.dry * 100) / 100, math.floor((s.wet or 0) * 100) / 100 }
+            math.floor(s.kg * 100) / 100, math.floor(s.dry * 100) / 100, math.floor((s.wet or 0) * 100) / 100, s.u }
     end
     if M.barrow then
         local b = M.barrow
@@ -390,7 +420,7 @@ function M.Deserialize(d, shedX, shedZ)
     M.ClearAll()
     d = d or {}
     M.barnHay, M.barnGrass = tonumber(d.barnHay) or 0, tonumber(d.barnGrass) or 0
-    for _, s in ipairs(d.swaths or {}) do M.SpawnSwath(s[1], s[2], s[3], s[4], s[5], s[6]) end
+    for _, s in ipairs(d.swaths or {}) do M.SpawnSwath(s[1], s[2], s[3], s[4], s[5], s[6], s[7] or M.NewUid()) end
     local b = d.barrow
     if b then M.SpawnBarrow(b[1], b[2], b[3], b[4], b[5]) else M.SpawnBarrow(shedX, shedZ, 90, 0, 0) end
     for _, m in ipairs(world.Layout.meadows) do

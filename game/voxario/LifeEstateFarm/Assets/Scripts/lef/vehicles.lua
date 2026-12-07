@@ -78,11 +78,21 @@ function M.Spawn(kind, x, z, yaw, data)
     local v = { kind = kind, k = k, x = x, z = z, yaw = yaw or 0, v = 0, steer = 0, sink = 0, y = world.Height(x, z),
                 hay = 0, grass = 0, lowered = false, pitch = 0, roll = 0 }
     if data then for key, val in pairs(data) do v[key] = val end end
+    if not v.uid then
+        M.uidPrefix = M.uidPrefix or string.format("v%x_", math.floor(game.time() * 1000) % 1048576 + math.random(1, 1e6))
+        M.uidN = (M.uidN or 0) + 1
+        v.uid = M.uidPrefix .. M.uidN
+    end
     v.id = _G.world.spawn(k.model, x, v.y, z, { fit = k.fit, yaw = v.yaw + k.yawFix, name = k.name, collider = "box" })
     M.list[#M.list + 1] = v
     if k.cap then M.UpdateLoad(v) end
     M.Place(v)
+    if M.OnSpawn and not (data and data.uid) then M.OnSpawn(v) end
     return v
+end
+
+function M.ByUid(u)
+    for _, v in ipairs(M.list) do if v.uid == u then return v end end
 end
 
 function M.Remove(v)
@@ -104,7 +114,7 @@ function M.Serialize()
     end
     for _, v in ipairs(M.list) do
         out[#out + 1] = { kind = v.kind, x = v.x, z = v.z, yaw = v.yaw, sink = v.sink, hay = v.hay, grass = v.grass,
-                          lowered = v.lowered, hitch = v.hitch and v.hitch.index or nil, towBy = v.towBy and v.towBy.index or nil }
+                          lowered = v.lowered, uid = v.uid, hitch = v.hitch and v.hitch.index or nil, towBy = v.towBy and v.towBy.index or nil }
     end
     return out
 end
@@ -114,7 +124,7 @@ function M.Deserialize(list)
     if type(list) ~= "table" then return end
     for _, d in ipairs(list) do
         if M.Kinds[d.kind] then
-            M.Spawn(d.kind, d.x, d.z, d.yaw, { sink = d.sink or 0, hay = d.hay or 0, grass = d.grass or 0, lowered = d.lowered })
+            M.Spawn(d.kind, d.x, d.z, d.yaw, { sink = d.sink or 0, hay = d.hay or 0, grass = d.grass or 0, lowered = d.lowered, uid = d.uid })
         end
     end
     for i, d in ipairs(list) do
@@ -141,7 +151,7 @@ function M.UpdateLoad(v)
         entity.set_scale(v.fill, sc[1], 0.6 + f * 3.2 * (sc[2] / 1.6), sc[2])
         local d = (v.hay or 0) / max(kg, 1)
         entity.material_color(v.fill, "*", { 0.42 + 0.4 * d, 0.56 + 0.16 * d, 0.2 + 0.22 * d })
-    end
+    end    if M.OnLoad then M.OnLoad(v) end
 end
 
 -- farm.NearContainer: vlek v dosahu hráče (nebo bodu) jako nádoba na seno

@@ -19,6 +19,7 @@ local bank = require("lef.bank")
 local dealer = require("lef.dealer")
 local seasons = require("lef.seasons")
 local animals = require("lef.animals")
+local coop = require("lef.coop")
 
 local G = { mode = "menu", money = 250, day = 1, char = nil, menuOpen = false, lastTod = nil, held = nil, heldId = nil }
 _G.lef = G
@@ -47,6 +48,12 @@ dealer.Bind(getMoney, addMoney, log)
 bank.Bind(getMoney, addMoney, log, function() return G.day end)
 animals.Bind(getMoney, addMoney, log)
 vehicles.log = log
+coop.Bind(G, {
+    log = log,
+    StartClient = function(char, snap) G.StartGame(char, snap) end,
+    SetDay = function(d) G.day = d; seasons.ApplySun(d) end,
+    Lost = function(why) G.ToMenu(); creator.screen = "coop" end,
+})
 
 -- nový herní den: úroky v bance, slunce podle data (roční období)
 local function newDay(n)
@@ -85,9 +92,16 @@ end
 
 -- ------------------------------------------------------------------ ukládání
 local function saveKey() return "lef.save." .. (G.char and G.char.id or "test") end
+local function coopKey() return "lef.coop." .. (G.char and G.char.id or "test") end
 
 function G.Save()
     if not G.char or G.mode ~= "play" then return end
+    if coop.IsClient() then
+        -- u přítele se ukládá jen vlastní postava (inventář, potřeby); statek ukládá hostitel
+        settings.set(coopKey(), { v = 1, inv = inventory.Serialize(), needs = needs.Serialize(), fp = player.cam.fp })
+        if settings.save then settings.save() end
+        return
+    end
     local x, _, z = player.Pos()
     local e = env()
     settings.set(saveKey(), { v = 1, money = G.money, day = G.day, tod = e.time_of_day or 8, x = x, z = z, yaw = player.facing,
@@ -108,12 +122,34 @@ local function spawnShopkeeper()
     anim.play(G.keeper, "Idle", 0, true)
 end
 
-function G.StartGame(char)
+function G.StartGame(char, snap)
     G.char = char
     creator.HidePreview()
     local data = settings.get(saveKey())
     local L = world.Layout
-    if type(data) == "table" and data.v then
+    if snap then
+        -- spoluhráč: statek podle hostitele, vlastní inventář a potřeby z dřívějších návštěv
+        local own = settings.get(coopKey())
+        G.money, G.day = tonumber(snap.money) or 0, tonumber(snap.day) or 1
+        local hx, hz = tonumber(snap.hx) or L.spawn.x, tonumber(snap.hz) or L.spawn.z
+        player.Create(char, hx - 2, hz + 1.5, L.spawn.yaw)
+        if type(own) == "table" and own.v then
+            inventory.Deserialize(own.inv)
+            needs.Deserialize(own.needs)
+        else
+            inventory.Reset({ { "scythe", 1 }, { "pitchfork", 1 }, { "bread", 2 }, { "water", 2 } })
+            needs.Reset()
+        end
+        farm.Deserialize(snap.farm, shedSpot())
+        vehicles.Deserialize(snap.vehicles)
+        bank.Reset()
+        animals.Deserialize(snap.animals, hx, hz)
+        _G.world.environment({ time_of_day = snap.tod or 8 })
+        _G.world.weather({ snow_cover = tonumber(snap.snow) or 0, wetness = tonumber(snap.wet) or 0 })
+        if type(snap.weather) == "table" then _G.world.weather(snap.weather) end
+        if snap.clouds then _G.world.environment({ clouds = snap.clouds }) end
+        if (type(own) == "table" and own.fp or options.s.fp) and not player.cam.fp then player.ToggleView() end
+    elseif type(data) == "table" and data.v then
         G.money, G.day = tonumber(data.money) or 250, tonumber(data.day) or 1
         player.Create(char, data.x or L.spawn.x, data.z or L.spawn.z, data.yaw or L.spawn.yaw)
         inventory.Deserialize(data.inv)
@@ -151,6 +187,7 @@ end
 
 function G.ToMenu()
     G.Save()
+    coop.Leave()
     vehicles.ClearAll()
     animals.ClearAll()
     bank.open, dealer.open = false, false
@@ -180,11 +217,18 @@ end
 local function interaction()
     if farm.barrow and farm.barrow.held then return "[E] Položit kolečko", farm.ToggleBarrow end
     if near("shop", -2.6, 2.6, 2.2) then return "[E] Obchod a výkup sena", function() shop.open = true end end
-    if near("bank", -0.6, 0.9, 2.6) then return "[E] Přepážka banky – úvěr a spoření", function() bank.open = true end end
+    if near("bank", -0.6, 0.9, 2.6) then
+        if coop.IsClient() then return "Bankovní účet statku spravuje hostitel hry", nil end
+        return "[E] Přepážka banky – úvěr a spoření", function() bank.open = true end
+    end
     if near("dealer", -6.3, 2.2, 2.4) then return "[E] Prodej strojů a servis", function() dealer.open = true end end
     local ap, afn = animals.Interaction(G.day)
     if ap then return ap, afn end
     local tractor = vehicles.Nearest(1.6, "drive")
+    if tractor and tractor.owner and coop.Active() then
+        local p = coop.players[tractor.owner]
+        return string.format("%s – řídí %s", tractor.k.name, p and p.name or "spoluhráč"), nil
+    end
     if tractor and not (farm.barrow and farm.barrow.held) then
         return "[E] Nastoupit: " .. tractor.k.name, function()
             vehicles.Enter(tractor)
@@ -211,6 +255,7 @@ local function interaction()
     end
     if farm.NearBarrow(2.0) then return "[E] Vzít kolečko", farm.ToggleBarrow end
     if near("farmhouse", -4.6, 1.0, 1.9, 2.5) or near("farmhouse", 4.8, 1.0, 1.6, 2.5) then
+        if coop.IsClient() then return "Spát a posouvat čas může jen hostitel hry", nil end
         return "[E] Spát do rána (uloží hru)", function()
             local e = env()
             local tod = e.time_of_day or 22
@@ -220,6 +265,7 @@ local function interaction()
             farm.Advance(hours, _G.world.weather())
             _G.world.environment({ time_of_day = 6.0 })
             G.lastTod = 6.0
+            coop.Slept(hours, 6.0)
             G.Save()
             log("Vyspal ses. Den " .. G.day .. ", 6:00. Hra uložena.", "#e9c46a")
         end
@@ -283,13 +329,14 @@ end
 -- ------------------------------------------------------------------ čas, počasí, roční období
 local nextWeather = 0
 local function weatherCycle()
-    if G.noWeather or game.time() < nextWeather then return end
+    if G.noWeather or coop.IsClient() or game.time() < nextWeather then return end
     nextWeather = game.time() + 240 + math.random() * 240
     -- počasí podle měsíce; v mrazu místo deště sněží (lef/seasons)
     local wt, clouds = seasons.PickWeather(G.day, G.temp or 10)
     G.snowing = (wt.snow or 0) > 0
     _G.world.weather(wt)
     _G.world.environment({ clouds = clouds })
+    G.lastWeather, G.lastClouds = wt, clouds
 end
 
 local function weatherText(w)
@@ -306,7 +353,11 @@ local function advanceTime()
     local tod = env().time_of_day or 12
     local last = G.lastTod or tod
     local d = tod - last
-    if d < -12 then d = d + 24; newDay(1); log("Nový den: " .. G.day, "#e9c46a") end
+    if d < -12 then
+        d = d + 24
+        -- u spoluhráče den počítá hostitel (stav světa)
+        if not coop.IsClient() then newDay(1); log("Nový den: " .. G.day, "#e9c46a") end
+    end
     if d < 0 or d > 6 then d = 0 end
     G.lastTod = tod
     return d, tod
@@ -361,6 +412,92 @@ local function Selftest()
           end
         end
         game.log("SELFTEST auta hotovo")
+        game.quit()
+        return
+    end
+    -- etapa 5: hra s přítelem – dvě instance hry (VOXARIO_SELFTEST_ONLY=coophost / coopjoin, stejný počítač)
+    if only == "coophost" or only == "coopjoin" then
+        local function wait(cond, sec)
+            local t0 = os.clock()
+            local w0 = game.time()
+            while not cond() do
+                timer.sleep(0.1)
+                if game.time() - w0 > sec then return false end
+            end
+            return true
+        end
+        local M1 = world.Layout.meadows[1]
+        local mx, mz = (M1.rect[1] + M1.rect[3]) / 2, (M1.rect[2] + M1.rect[4]) / 2
+        if only == "coophost" then
+            settings.set("lef.save.cooph", nil)
+            G.StartGame({ id = "cooph", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" })
+            timer.wait_until(function() return _G.world.loading() == 0 end)
+            G.money = 5000
+            for _, k in ipairs({ "cow", "sheep", "pig" }) do animals.Buy(k) end
+            farm.SpawnSwath(mx + 3, mz, 0, 5, 0.5, 0)
+            player.Teleport(mx, mz - 3, 0)
+            assert(coop.Host(), "hostování selhalo")
+            game.log("SELFTEST coop: hostuji, adresy " .. table.concat(lan.addresses() or {}, ", "))
+            local joined = wait(function() for _ in pairs(coop.players) do return true end return false end, 900)
+            game.log("SELFTEST coop host: připojen hráč = " .. tostring(joined))
+            if not joined then game.quit(); return end
+            local money0 = G.money
+            local swaths0 = #farm.swaths
+            -- počkat na chat a změny od spoluhráče
+            wait(function() return #coop.chat > 0 and #farm.swaths > swaths0 and G.money < money0 end, 300)
+            local p
+            for _, q in pairs(coop.players) do p = q end
+            game.log(string.format("SELFTEST coop host: chat=%q, peníze %.0f -> %.0f, řádků %d -> %d, spoluhráč %s na %.1f %.1f",
+                coop.chat[1] and coop.chat[1].text or "", money0, G.money, swaths0, #farm.swaths, p and p.name or "?", p and p.x or 0, p and p.z or 0))
+            if p then
+                G.noLook, G.freeCam = true, true
+                local hx, _, hz = player.Pos()
+                lookFrom(hx - 2.5, world.Height(hx, hz) + 2.4, hz - 4.0, p.x, p.y + 1.2, p.z)
+                timer.sleep(2.0); shot("60-coop-host")
+                G.noLook, G.freeCam = false, false
+            end
+            coop.Say("vítej na statku")
+            wait(function() for _ in pairs(coop.players) do return false end return true end, 300)
+            game.log("SELFTEST coop host: spoluhráč odešel, hotovo")
+            game.quit()
+            return
+        end
+        -- klient
+        settings.set("lef.coop.coopc", nil)
+        local char = { id = "coopc", name = "Eva Dvořáková", gender = "f", outfit = "casual", height = 1.0, city = "brno" }
+        local ok = false
+        for _ = 1, 400 do
+            if coop.Join("127.0.0.1", char) then
+                ok = wait(function() return coop.role ~= "joining" end, 30) and coop.IsClient()
+                if ok then break end
+            end
+            timer.sleep(2)
+        end
+        game.log("SELFTEST coop klient: připojeno = " .. tostring(ok) .. " " .. tostring(coop.status))
+        if not ok then game.quit(); return end
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        wait(function() return coop.players[0] ~= nil and coop.players[0].tx ~= nil end, 30)
+        local host = coop.players[0]
+        game.log(string.format("SELFTEST coop klient: zvířat %d, řádků %d, peníze %.0f, den %d, hostitel %s",
+            #animals.list, #farm.swaths, G.money, G.day, host and host.name or "?"))
+        -- změny: chat, utracené peníze, nový řádek, posečení strojem
+        coop.Say("ahoj, jdu sekat")
+        G.money = G.money - 100
+        farm.SpawnSwath(mx - 3, mz, 90, 4, 0, 0)
+        farm.MowStrip(mx, mz + 4, 1, 0, 3, 90)
+        player.Teleport(mx + 1.5, mz - 1.5, 200)
+        wait(function() return #coop.chat > 1 end, 120)
+        game.log("SELFTEST coop klient: odpověď hostitele = " .. tostring(coop.chat[#coop.chat].text))
+        if host then
+            G.noLook, G.freeCam = true, true
+            local cx, _, cz = player.Pos()
+            lookFrom(cx + 2.0, world.Height(cx, cz) + 2.2, cz + 3.0, host.x, host.y + 1.1, host.z)
+            timer.sleep(2.0); shot("61-coop-klient")
+            G.noLook, G.freeCam = false, false
+        end
+        G.ToMenu()
+        game.log("SELFTEST coop klient: hotovo")
+        timer.sleep(1.0)
         game.quit()
         return
     end
@@ -667,7 +804,7 @@ end
 local function machineKeys()
     local t = vehicles.driving
     if input.pressed("E") then
-        if math.abs(t.v) > 1.5 then log("Nejdřív zastav.") else vehicles.Exit() end
+        if math.abs(t.v) > 1.5 then log("Nejdřív zastav.") else vehicles.Exit(); coop.VehicleFreed(t) end
         return
     end
     if input.pressed("H") then
@@ -704,6 +841,7 @@ function on_update(dt)
             dbgT, dbgN = os.clock(), 0
         end
     end
+    coop.Update(dt)
     if G.mode == "menu" then
         creator.Update(dt)
         if not G.freeCam and creator.preview then
@@ -718,7 +856,8 @@ function on_update(dt)
     local hours, tod = advanceTime()
     local w = _G.world.weather()
     G.working = false
-    local typing = ui.wants_keyboard()
+    local typing = ui.wants_keyboard() or coop.ChatOpen()
+    coop.HandleKeys(typing)
     if not typing then
         if input.pressed("Escape") then
             if shop.open then shop.open = false
@@ -786,7 +925,7 @@ end
 local function pauseMenu()
     local sw, sh = ui.screen()
     ui.fade(0.55, "#000000")
-    local w, h = 460, 470
+    local w, h = 460, 538
     local x, y = sw / 2 - w / 2, sh / 2 - h / 2
     ui.rect(x, y, w, h, "#0f1411f4", 12)
     ui.font("h1"); ui.text(sw / 2, y + 24, "Pauza", { align = "center", size = 38, color = "#e9c46a" }); ui.pop_font()
@@ -799,16 +938,32 @@ local function pauseMenu()
     if b("Pokračovat") then G.menuOpen = false end
     if b("Uložit hru") then G.Save(); log("Hra uložena.", "#e9c46a"); G.menuOpen = false end
     if b("Nastavení") then options.open = true end
+    if not coop.Active() then
+        if b("Otevřít hru pro přítele") then if coop.Host() then G.menuOpen = false end end
+    elseif coop.IsHost() then
+        if b("Ukončit hru s přítelem") then coop.Leave(); log("Hra pro přítele je zavřená.", "#e9c46a") end
+    else
+        if b("Odpojit se (zpět do menu)") then G.ToMenu() end
+    end
     if b("Hlavní menu (uloží)") then G.ToMenu() end
     if b("Ukončit hru (uloží)") then G.Save(); game.quit() end
 end
 
 function on_gui()
     if G.mode == "menu" then
-        local r = creator.Draw()
+        local r
+        if creator.screen == "coop" then
+            ui.vignette(0.45)
+            r = coop.DrawMenu(creator.Button)
+            if r and r.action == "back" then creator.screen = "main"; r = nil end
+            if r and r.action == "host" then G.StartGame(r.char); coop.Host(); r = nil end
+        else
+            r = creator.Draw()
+        end
         options.Draw()
         if r then
             if r.action == "play" then G.StartGame(r.char)
+            elseif r.action == "coop" then creator.screen = "coop"
             elseif r.action == "options" then options.open = true
             elseif r.action == "quit" then game.quit() end
         end
@@ -854,6 +1009,8 @@ function on_gui()
     shop.Draw()
     bank.Draw()
     dealer.Draw()
+    coop.DrawLabels()
+    coop.DrawChat()
     if G.menuOpen and not options.open then pauseMenu() end
     options.Draw()
 end

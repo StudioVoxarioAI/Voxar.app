@@ -101,6 +101,12 @@ function M.Buy(kind)
     local k = M.Kinds[kind]
     if M.getMoney() < k.price then M.log("Na " .. k.name:lower() .. " nemáš peníze (" .. items.Money(k.price) .. ")."); return end
     M.addMoney(-k.price)
+    if M.net then
+        -- kooperace (host spravuje zvířata): koupi provede hostitel, zvíře dorazí se stavem farmy
+        M.net({ a = "buy", kind = kind })
+        M.log(string.format("Koupeno: %s za %s. Přivezou ji do výběhu u stodoly.", k.full, items.Money(k.price)), "#e9c46a")
+        return
+    end
     local x, z = randomSpot()
     spawn(kind, x, z, random() * 360)
     M.log(string.format("Koupeno: %s za %s. Přivezli ji do výběhu u stodoly.", k.full, items.Money(k.price)), "#e9c46a")
@@ -113,6 +119,11 @@ function M.Value(a)
 end
 
 function M.Sell(a)
+    if M.net then
+        for i, b in ipairs(M.list) do if b == a then M.net({ a = "sell", i = i, kind = a.kind }) end end
+        M.log(string.format("Prodáno: %s za %s (peníze připíše hostitel).", a.k.name, items.Money(M.Value(a))), "#e9c46a")
+        return
+    end
     for i, b in ipairs(M.list) do
         if b == a then table.remove(M.list, i); break end
     end
@@ -150,6 +161,7 @@ function M.Feed(day)
     farm.barnGrass = farm.barnGrass - (need - fromHay)
     farm.UpdateBarnBales()
     M.fedDay = day
+    if M.net then M.net({ a = "feed", day = day }) end
     M.log(string.format("Nakrmeno: %.0f kg krmiva ze stodoly. Zbývá %.0f kg.", need, farm.barnHay + farm.barnGrass), "#cfe3b8")
 end
 
@@ -199,6 +211,7 @@ function M.Collect(a)
     local got = amount - left
     if got <= 0.01 then M.log("Inventář je plný."); return end
     a.product = a.product - got
+    if M.net then for i, b in ipairs(M.list) do if b == a then M.net({ a = "col", i = i, got = got }) end end end
     a.collectT = 3.0
     player.Action("Use_Item", 2.0)
     M.log(string.format("%s: %.1f %s %s.", k.verb == "Podojit" and "Podojeno" or "Ostříháno", got, items.Defs[k.product].unit,
@@ -363,7 +376,91 @@ local function updateDog(dt, driving)
     else play(d, "Idle") end
 end
 
+-- ------------------------------------------------------------------ kooperace: zvířata simuluje hostitel
+M.Play = play
+M.Spawn = spawn
+
+-- host: stav zvířat pro ostatní hráče
+function M.NetState()
+    local out = {}
+    for _, a in ipairs(M.list) do
+        out[#out + 1] = { a.kind, math.floor(a.x * 10) / 10, math.floor(a.z * 10) / 10, math.floor(a.yaw), a.state,
+                          math.floor(a.product * 10) / 10, a.hungry, math.floor(a.weight * 10) / 10 }
+    end
+    return out
+end
+
+-- klient: převzít stav od hostitele (seznam se přestaví, jen když se změnil počet nebo druhy)
+function M.ApplyNet(list, fedDay)
+    if type(list) ~= "table" then return end
+    M.fedDay = tonumber(fedDay) or M.fedDay
+    local same = #list == #M.list
+    if same then for i, e in ipairs(list) do if M.list[i].kind ~= e[1] then same = false; break end end end
+    if not same then
+        for _, a in ipairs(M.list) do entity.destroy(a.id) end
+        M.list = {}
+        M.BuildPasture()
+        for _, e in ipairs(list) do
+            if M.Kinds[e[1]] then spawn(e[1], e[2], e[3], e[4], { product = e[6], hungry = e[7], weight = e[8] }) end
+        end
+    end
+    for i, e in ipairs(list) do
+        local a = M.list[i]
+        if a then
+            a.nx, a.nz, a.nyaw, a.state = e[2], e[3], e[4], e[5] or "idle"
+            a.product, a.hungry = e[6] or a.product, e[7] or a.hungry
+            if a.kind == "pig" and e[8] and math.abs((a.weight or 0) - e[8]) > 0.05 then
+                a.weight = e[8]; a.scale = 0.75 + 0.25 * min(1, a.weight / 110)
+                entity.set_scale(a.id, a.scale, a.scale, a.scale)
+            end
+        end
+    end
+end
+
+-- klient: plynulý pohyb k poloze od hostitele
+local function updateRemote(a, dt)
+    if not a.nx then return end
+    local dx, dz = a.nx - a.x, a.nz - a.z
+    local d = sqrt(dx * dx + dz * dz)
+    local k = 1 - exp(-3 * dt)
+    if d > 8 then a.x, a.z = a.nx, a.nz else a.x, a.z = a.x + dx * k, a.z + dz * k end
+    local diff = ((a.nyaw or a.yaw) - a.yaw + 540) % 360 - 180
+    a.yaw = a.yaw + diff * k
+    a.y = world.Height(a.x, a.z)
+    entity.set_position(a.id, a.x, a.y, a.z)
+    entity.set_rotation(a.id, 0, a.yaw, 0)
+    if a.collectT then a.collectT = a.collectT - dt; if a.collectT <= 0 then a.collectT = nil end; play(a, "Idle"); return end
+    if a.state == "walk" then play(a, "Walk", max(0.6, min(1.4, d / 1.2)))
+    elseif a.state == "graze" then play(a, "Graze")
+    elseif a.state == "lie" then play(a, "Lie", 1, 1.2)
+    else play(a, "Idle") end
+end
+
+-- pes hostitele u klienta
+function M.ApplyDog(d)
+    if not M.dog or type(d) ~= "table" then return end
+    M.dog.nx, M.dog.nz, M.dog.nyaw, M.dog.nclip, M.dog.nspeed = d[1], d[2], d[3], d[4], d[5]
+end
+
+local function updateRemoteDog(dt)
+    local d = M.dog
+    if not d or not d.nx then return end
+    local k = 1 - exp(-8 * dt)
+    local dx, dz = d.nx - d.x, d.nz - d.z
+    if dx * dx + dz * dz > 400 then d.x, d.z = d.nx, d.nz else d.x, d.z = d.x + dx * k, d.z + dz * k end
+    d.yaw = d.yaw + (((d.nyaw or d.yaw) - d.yaw + 540) % 360 - 180) * k
+    d.y = world.Height(d.x, d.z)
+    entity.set_position(d.id, d.x, d.y, d.z)
+    entity.set_rotation(d.id, 0, d.yaw, 0)
+    if d.nclip then play(d, d.nclip, d.nspeed or 1) end
+end
+
 function M.Update(dt, tod, weather, driving)
+    if M.remote then
+        for _, a in ipairs(M.list) do updateRemote(a, dt) end
+        updateRemoteDog(dt)
+        return
+    end
     local night = tod < 5.5 or tod > 21.0
     local rain = (weather and weather.rain_now) or 0
     local px, _, pz = player.Pos()
