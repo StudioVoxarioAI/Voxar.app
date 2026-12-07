@@ -601,7 +601,7 @@ local function Selftest()
         local function look(name, x, y, z, tx, ty, tz, wait)
             lookFrom(x, world.Height(x, z) + y, z, tx, world.Height(tx, tz) + ty, tz); timer.sleep(wait or 2.0); shot(name)
         end
-        player.Teleport(880, 410, 0)
+        player.Teleport(880, 417.5, 0)
         timer.wait_until(function() return _G.world.loading() == 0 end)
         timer.sleep(2.0)
         local tp = rail.Interaction(8.55)
