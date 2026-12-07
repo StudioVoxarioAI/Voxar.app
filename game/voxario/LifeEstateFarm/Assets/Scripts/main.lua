@@ -1,9 +1,10 @@
--- Life Estate Farm – fotorealistický simulátor venkovského života (Voxario Studio Engine ≥ 1.42).
+-- Life Estate Farm – fotorealistický simulátor venkovského života (Voxario Studio Engine ≥ 1.43).
 -- Etapa 1: hlavní menu, tvorba a ukládání postav, statek s interiérem, louka, sečení kosou, schnutí sena,
 -- vidle, kolečko, stodola, výkupna s obchodem, hlad / žízeň / energie, akční lišta s inventářem,
 -- kamera z první i třetí osoby, plné nastavení grafiky (DLSS / FSR / RT), zvuku a ovládání.
 -- Etapa 2: stroje bez značek (traktor, vlek, žací stroj) s vlastní fyzikou jízdy, bláto a uvíznutí, tažné lano
 -- a odtahová služba, prodejna strojů a venkovská banka (úvěr, spoření, výpis).
+-- Etapa 5: hra s přítelem – hostuje počítač hráče (bez serveru), připojení přes místní síť nebo IP, společný statek.
 local world = require("lef.world")
 local player = require("lef.player")
 local farm = require("lef.farm")
