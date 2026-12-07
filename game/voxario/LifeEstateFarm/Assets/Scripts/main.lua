@@ -415,6 +415,28 @@ local function Selftest()
         game.quit()
         return
     end
+    -- menu kooperace a pauzy (VOXARIO_SELFTEST_ONLY=menus)
+    if only == "menus" then
+        creator.LoadList()
+        if #(creator.list or {}) == 0 then
+            creator.list = { { id = "menus", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" } }
+        end
+        timer.sleep(1.0); shot("62-menu-hlavni")
+        creator.screen = "coop"
+        timer.sleep(4.0); shot("63-menu-hrat-s-pritelem")
+        creator.screen = "main"
+        G.StartGame({ id = "menus", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" })
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        G.menuOpen = true
+        timer.sleep(1.5); shot("64-pauza-hra-pro-pritele")
+        G.menuOpen = false
+        options.open = true
+        timer.sleep(1.5); shot("65-nastaveni")
+        options.open = false
+        game.log("SELFTEST menu hotovo")
+        game.quit()
+        return
+    end
     -- etapa 5: hra s přítelem – dvě instance hry (VOXARIO_SELFTEST_ONLY=coophost / coopjoin, stejný počítač)
     if only == "coophost" or only == "coopjoin" then
         local function wait(cond, sec)
