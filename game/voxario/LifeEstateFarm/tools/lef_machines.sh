@@ -32,4 +32,9 @@ want pickup && gen pickup "Double cab pickup truck, 5.3 m long, open cargo bed a
 want van && gen van "Medium panel delivery van, 5.0 m long, high roof, sliding side door, no rear side windows, white paint, steel wheels, $CAR" &
 want car_trailer && gen car_trailer "Single axle small car utility box trailer, galvanised steel open box with low drop sides, A-frame drawbar with tow coupling at front, two wheels with mudguards, rear lights, full object" &
 wait
+# etapa 9: polní práce
+want plough && gen plough "Tractor mounted four-furrow reversible mouldboard plough, red painted steel frame, four curved polished steel mouldboards with shares, depth wheel, three-point hitch headstock at front, 1.8 m working width, full object" &
+want seeder && gen seeder "Tractor mounted mechanical seed drill 3 m wide, blue painted large seed hopper box with lid on top, row of disc coulters underneath, rear following harrow tines, two land wheels, three-point hitch at front, full object" &
+want combine && gen combine "Medium size combine harvester, faded green and yellow bodywork, large closed glass cab at front top, wide grain header with reel at front 5 m wide, grain tank on top behind cab, folded unloading auger on left side, large front drive wheels and small rear steering wheels, full vehicle" &
+wait
 ls -la "$out"

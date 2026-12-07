@@ -94,6 +94,17 @@ function M.DrawMap(layout, px, pz, facing)
         ui.rect(ax, ay, bx - ax, by - ay, color, 2)
     end
     for _, r in ipairs(layout.fields) do rect(r, "#6b5236ee") end
+    -- parcely (etapa 9): vlastní zvýrazněné
+    for _, p in ipairs(M.parcels and M.parcels() or {}) do
+        local r = p.rect
+        if p.owned then
+            rect({ r[1] + 1, r[2] + 1, r[3] - 1, r[4] - 1 }, "#c9a24aee")
+            local ax, ay = P((r[1] + r[3]) / 2, (r[2] + r[4]) / 2)
+            ui.text(ax, ay - 9, p.name, { size = 16, color = "#1b1a12", align = "center" })
+        else
+            rect({ r[1] + 1, r[2] + 1, r[3] - 1, r[4] - 1 }, "#7a5e3eee")
+        end
+    end
     for _, m in ipairs(layout.meadows) do rect(m.rect, "#7fae4aee") end
     rect(layout.yard, "#9a927cee")
     if layout.town then rect(layout.town.rect, "#a8a092ee") end

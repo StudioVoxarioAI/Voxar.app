@@ -214,7 +214,7 @@ function M.NearContainer(r, x, z)
     if M.Containers then return M.Containers(x, z, r) end
 end
 
-local function containerLoad(c) return c.box.hay + c.box.grass end
+local function containerLoad(c) return c.box.hay + c.box.grass + (c.box.grain or 0) end
 
 -- ------------------------------------------------------------------ kolečko
 function M.SpawnBarrow(x, z, yaw, hay, grass)
@@ -294,6 +294,7 @@ function M.Fork()
     local take = min(s.kg, 6)
     local where
     local c = M.NearContainer(4.0)
+    if c and (c.box.grain or 0) > 1 then return false, "Na vleku je obilí – seno se k němu nenakládá." end
     if c then
         local room = c.cap - containerLoad(c)
         take = min(take, room)

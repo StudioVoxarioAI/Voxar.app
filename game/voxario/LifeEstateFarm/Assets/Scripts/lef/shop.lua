@@ -28,6 +28,19 @@ local function sell(kind, fromBarrow)
     M.log(string.format("Prodáno %.1f %s (%s) za %s", kg, d.unit or "kg", d.name, items.Money(pay)))
 end
 
+-- obilí z vleku nebo rovnou ze zásobníku kombajnu (v = vůz s v.grain a v.grainKind)
+function M.SellGrain(v, changed)
+    local kg = v.grain or 0
+    local d = items.Defs[v.grainKind or ""]
+    if kg < 1 or not d then return 0 end
+    local pay = kg * d.sell
+    v.grain, v.grainKind = 0, nil
+    if changed then changed() end
+    M.addMoney(pay)
+    M.log(string.format("Výkupna převzala %.0f kg (%s) za %s", kg, d.name:lower(), items.Money(pay)), ACCENT)
+    return pay
+end
+
 function M.Draw()
     if not M.open then return end
     local sw, sh = ui.screen()
@@ -53,6 +66,12 @@ function M.Draw()
                 ui.spacing()
                 ui.label(string.format("Tráva: %.1f kg v náruči, %.1f kg v kolečku / na vleku", grass, bg), TEXT)
                 if ui.button("Prodat trávu (" .. items.Money((grass + bg) * items.Defs.grass.sell) .. ")", 420, 46) then sell("grass", true) end
+                if c and (c.box.grain or 0) > 1 and items.Defs[c.box.grainKind or ""] then
+                    local d = items.Defs[c.box.grainKind]
+                    ui.spacing()
+                    ui.label(string.format("%s na vleku: %.0f kg (%s/kg)", d.name, c.box.grain, items.Money(d.sell)), TEXT)
+                    if ui.button("Prodat obilí (" .. items.Money(c.box.grain * d.sell) .. ")", 420, 46) then M.SellGrain(c.box, c.Changed) end
+                end
                 for _, id in ipairs({ "milk", "goat_milk", "wool", "egg" }) do
                     local n = inventory.Count(id)
                     if n > 0.01 then
