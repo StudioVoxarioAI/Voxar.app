@@ -21,7 +21,7 @@ local G_ACC = 9.81
 M.Kinds = {
     tractor = { name = "Traktor 45 k", short = "traktoru", model = "Models/machines/tractor.glb", fit = 2.7, yawFix = 90,
                 length = 3.8, width = 1.85, wheelbase = 2.25, rear = 1.55, front = 1.9, seat = { 0.35, 1.55 }, maxSpeed = 10.5,
-                reverse = 3.5, accel = 3.2, brake = 5.5, power = 1.0, mass = 2600, drive = true, offroad = 1.0, price = 7900,
+                reverse = 3.5, accel = 3.2, brake = 5.5, power = 1.0, mass = 2600, drive = true, offroad = 1.0, price = 7900, fuelCap = 110, fuelRate = 8.0,
                 tows = { trailer = true, mower = true, car_trailer = true } },
     trailer = { name = "Vlek na seno", model = "Models/machines/trailer.glb", fit = 1.71, yawFix = 90, length = 6.0, width = 1.85,
                 drawbar = 4.1, mass = 1400, cap = 1500, price = 2200, fillY = 1.12, fillScale = { 1.4, 1.6 } },
@@ -55,6 +55,15 @@ M.Kinds = {
     mower = { name = "Diskový žací stroj 2,4 m", model = "Models/machines/mower.glb", fit = 0.96, yawFix = 0, width = 2.4,
               mass = 450, price = 3400 },
 }
+-- nádrž a spotřeba (l za herní hodinu při plném plynu; volnoběh ~15 %)
+for _, k in pairs(M.Kinds) do
+    if k.car and not k.fuelCap then
+        k.fuelCap = (k.cap or k.mass > 1900) and 70 or 45
+        k.fuelRate = (k.cap or k.mass > 1900) and 7.0 or 5.0
+    end
+end
+M.TIME_SCALE = 30   -- herní sekundy za reálnou sekundu (den = 48 minut)
+
 -- přilnavost a valivý odpor podle povrchu (sucho), a jak moc je mění mokro
 local SURF = {
     r = { grip = 0.95, roll = 0.015, wetGrip = 0.12, wetRoll = 0.0, name = "silnice" },
@@ -78,6 +87,7 @@ function M.Spawn(kind, x, z, yaw, data)
     local v = { kind = kind, k = k, x = x, z = z, yaw = yaw or 0, v = 0, steer = 0, sink = 0, y = world.Height(x, z),
                 hay = 0, grass = 0, lowered = false, pitch = 0, roll = 0 }
     if data then for key, val in pairs(data) do v[key] = val end end
+    if k.fuelCap and v.fuel == nil then v.fuel = k.fuelCap end
     if not v.uid then
         M.uidPrefix = M.uidPrefix or string.format("v%x_", math.floor(game.time() * 1000) % 1048576 + math.random(1, 1e6))
         M.uidN = (M.uidN or 0) + 1
@@ -114,7 +124,7 @@ function M.Serialize()
     end
     for _, v in ipairs(M.list) do
         out[#out + 1] = { kind = v.kind, x = v.x, z = v.z, yaw = v.yaw, sink = v.sink, hay = v.hay, grass = v.grass,
-                          lowered = v.lowered, uid = v.uid, hitch = v.hitch and v.hitch.index or nil, towBy = v.towBy and v.towBy.index or nil }
+                          lowered = v.lowered, uid = v.uid, fuel = v.fuel, hitch = v.hitch and v.hitch.index or nil, towBy = v.towBy and v.towBy.index or nil }
     end
     return out
 end
@@ -124,7 +134,8 @@ function M.Deserialize(list)
     if type(list) ~= "table" then return end
     for _, d in ipairs(list) do
         if M.Kinds[d.kind] then
-            M.Spawn(d.kind, d.x, d.z, d.yaw, { sink = d.sink or 0, hay = d.hay or 0, grass = d.grass or 0, lowered = d.lowered, uid = d.uid })
+            M.Spawn(d.kind, d.x, d.z, d.yaw, { sink = d.sink or 0, hay = d.hay or 0, grass = d.grass or 0, lowered = d.lowered, uid = d.uid,
+                                               fuel = d.fuel })
         end
     end
     for i, d in ipairs(list) do
@@ -561,6 +572,13 @@ function M.Update(dt, wet, controls)
             inp.handbrake = true
         end
         if M.autopilot then inp = M.autopilot(v, dt) or inp end
+        -- palivo: prázdná nádrž = motor nejede (brzdit jde dál)
+        if v.k.fuelCap then
+            if v.fuel == nil then v.fuel = v.k.fuelCap * 0.75 end
+            if v.fuel <= 0 and (inp.throttle > 0 or v.v <= 0.3) then inp.throttle = 0 end
+            local use = v.k.fuelRate * (0.15 + 0.85 * abs(inp.throttle)) * dt * M.TIME_SCALE / 3600
+            v.fuel = max(0, v.fuel - use * (M.fuelMult or 1))
+        end
         if v.k.Step then v.k.Step(v, dt, inp) else M.Step(v, dt, inp, wet) end
         -- řidič sedí v kabině
         if player.body then entity.set_position(player.body, v.x, v.y + 3.0, v.z) end
@@ -597,7 +615,11 @@ function M.Status()
     end
     if v.k.cap and M.Load(v) > 1 then s[#s + 1] = string.format("korba %.0f / %d kg", M.Load(v), v.k.cap) end
     if v.towing then s[#s + 1] = "táhne na laně: " .. v.towing.k.name end
-    return table.concat(s, " · "), v.stuck
+    if v.k.fuelCap and v.fuel then
+        if v.fuel <= 0 then s[#s + 1] = "DOŠLA NAFTA"
+        else s[#s + 1] = string.format("nafta %.0f / %d l", v.fuel, v.k.fuelCap) end
+    end
+    return table.concat(s, " · "), v.stuck or (v.k.fuelCap and v.fuel and v.fuel < v.k.fuelCap * 0.1)
 end
 
 return M

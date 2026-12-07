@@ -85,9 +85,10 @@ function M.DrawMap(layout, px, pz, facing)
     ui.fade(0.6, "#000000")
     local size = 900
     local x0, y0 = sw / 2 - size / 2, sh / 2 - size / 2
-    local span = 1400   -- m zobrazených kolem statku
+    local span = 2000   -- m zobrazených (statek, Lipová i město Kamenice)
+    local cx = 300
     ui.rect(x0, y0, size, size, "#3f5a2fee", 10)
-    local function P(x, z) return x0 + (x / span + 0.5) * size, y0 + (z / span + 0.5) * size end
+    local function P(x, z) return x0 + ((x - cx) / span + 0.5) * size, y0 + (z / span + 0.5) * size end
     local function rect(r, color)
         local ax, ay = P(r[1], r[2]); local bx, by = P(r[3], r[4])
         ui.rect(ax, ay, bx - ax, by - ay, color, 2)
@@ -95,6 +96,7 @@ function M.DrawMap(layout, px, pz, facing)
     for _, r in ipairs(layout.fields) do rect(r, "#6b5236ee") end
     for _, m in ipairs(layout.meadows) do rect(m.rect, "#7fae4aee") end
     rect(layout.yard, "#9a927cee")
+    if layout.town then rect(layout.town.rect, "#a8a092ee") end
     local function line(pts, color, w)
         for i = 1, #pts - 1 do
             local ax, ay = P(pts[i][1], pts[i][2]); local bx, by = P(pts[i + 1][1], pts[i + 1][2])
@@ -108,8 +110,12 @@ function M.DrawMap(layout, px, pz, facing)
     for _, t in ipairs(layout.tracks) do line(t, "#8c7556", 2) end
     for _, b in ipairs(layout.buildings) do
         local bx, by = P(b.x, b.z)
-        ui.rect(bx - 6, by - 6, 12, 12, "#d8d0bc", 2)
-        ui.text(bx + 10, by - 10, b.name, { size = 16, color = TEXT, shadow = true })
+        ui.rect(bx - 4, by - 4, 8, 8, "#d8d0bc", 2)
+        if not b.minor and b.r > 2 then ui.text(bx + 8, by - 10, b.name, { size = 15, color = TEXT, shadow = true }) end
+    end
+    if layout.town then
+        local tx, ty = P(layout.town.center[1], layout.town.center[2])
+        ui.text(tx, ty - 70, layout.town.name, { size = 26, color = "#e9c46a", shadow = true, align = "center" })
     end
     for _, m in ipairs(layout.meadows) do
         local ax, ay = P(m.rect[1], m.rect[2])
@@ -120,7 +126,7 @@ function M.DrawMap(layout, px, pz, facing)
     local a = math.rad(facing)
     ui.line(hx, hy, hx + math.sin(a) * 18, hy + math.cos(a) * 18, "#e9c46a", 3)
     ui.pop_clip()
-    ui.text(x0 + 16, y0 + size - 34, "Mapa okolí statku (1,4 km) · M zavře", { size = 18, color = TEXT, shadow = true })
+    ui.text(x0 + 16, y0 + size - 34, "Mapa okolí statku (2 km) · M zavře", { size = 18, color = TEXT, shadow = true })
 end
 
 return M
