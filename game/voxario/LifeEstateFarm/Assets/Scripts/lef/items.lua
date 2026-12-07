@@ -45,6 +45,12 @@ M.Defs = {
     toast = { name = "Topinka s česnekem", kind = "food", stack = 1, price = 2.4, hunger = 22, desc = "Smažená na sádle." },
     pickled_sausage = { name = "Utopenec", kind = "food", stack = 1, price = 2.8, hunger = 25, thirst = -5,
                         desc = "Nakládaný špekáček s cibulí a chlebem." },
+    espresso = { name = "Espresso", kind = "drink", stack = 1, price = 1.9, thirst = 4, energy = 30,
+                 desc = "Silná káva z kavárny U Kašny." },
+    cappuccino = { name = "Cappuccino", kind = "drink", stack = 1, price = 2.6, thirst = 10, energy = 24, hunger = 4,
+                   desc = "Káva s napěněným mlékem." },
+    vetrnik = { name = "Větrník", kind = "food", stack = 1, price = 2.2, hunger = 18, energy = 8, desc = "Velký větrník s karamelem." },
+    kolac = { name = "Domácí koláč", kind = "food", stack = 1, price = 1.4, hunger = 14, desc = "Tvarohový koláč s povidly." },
     cigarettes = { name = "Cigarety", kind = "smoke", stack = 20, price = 7.0, stress = -25, uses = 20,
                    desc = "Krabička cigaret (20 ks). Kouření škodí zdraví." },
 }

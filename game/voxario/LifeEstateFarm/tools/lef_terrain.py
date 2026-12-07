@@ -79,6 +79,54 @@ LAYOUT = {
 }
 
 
+# ------------------------------------------------------------------ etapa 8: okresní město Kamenice, pumpa, zastávky
+TOWN_RECT = [776.0, 12.0, 1004.0, 182.0]
+SHOPS = ["Pekárna", "Řeznictví", "Kavárna U Kašny", "Lékárna", "Papírnictví", "Železářství", "Květinářství", "Drogerie",
+         "Trafika", "Knihkupectví", "Hodinářství", "Cukrárna", "Obuv", "Textil"]
+
+
+def town_buildings():
+    out = []
+    n = [0]
+
+    def th(x, z, yaw, shop=None):
+        i = n[0]
+        n[0] += 1
+        var = "abcdef"[(i * 5 + 3) % 6]
+        if shop == "Kavárna U Kašny":
+            var = "c"
+        elif var == "c":
+            var = "d"
+        out.append({"id": f"mesto_{i + 1}", "model": f"Models/town/townhouse_{var}.glb", "x": round(x, 1), "z": round(z, 1),
+                    "yaw": yaw, "r": 7.0, "minor": True, "name": shop or f"Kamenice, Náměstí č. p. {i + 1}"})
+    shops = iter(SHOPS)
+    for i in range(7):
+        th(833.0, 72.0 + 9.2 * i, 90.0, next(shops) if i % 2 == 0 else None)
+        th(927.0, 72.0 + 9.2 * i, 270.0, next(shops) if i % 2 == 1 else None)
+    for i in range(4):
+        th(790.0 + 9.2 * i, 62.0, 180.0)
+        th(942.4 + 9.2 * i, 67.0, 180.0, next(shops) if i == 0 else None)
+    for i in range(8):
+        th(846.0 + 9.2 * i, 28.0, 0.0, next(shops) if i in (2, 5) else None)
+    out += [
+        {"id": "namesti", "model": "Models/town/square.glb", "x": 880.0, "z": 100.0, "yaw": 0.0, "r": 52.0, "minor": True,
+         "name": "Náměstí v Kamenici"},
+        {"id": "kostel", "model": "Models/town/church.glb", "x": 880.0, "z": 158.0, "yaw": 180.0, "r": 18.0,
+         "name": "Kostel sv. Jakuba"},
+        {"id": "pumpa", "model": "Models/town/fuel_station.glb", "x": 520.0, "z": 78.0, "yaw": 180.0, "r": 13.0,
+         "name": "Čerpací stanice"},
+        {"id": "zastavka_lipova", "model": "Models/town/bus_stop.glb", "x": 86.0, "z": 71.0, "yaw": 0.0, "r": 2.5, "minor": True,
+         "name": "Zastávka Lipová"},
+        {"id": "zastavka_mesto", "model": "Models/town/bus_stop.glb", "x": 880.0, "z": 56.0, "yaw": 180.0, "r": 2.5, "minor": True,
+         "name": "Zastávka Kamenice, náměstí"},
+    ]
+    return out
+
+
+LAYOUT["buildings"] += town_buildings()
+LAYOUT["town"] = {"name": "Kamenice", "rect": TOWN_RECT, "center": [880.0, 100.0]}
+
+
 def seg_dist(px, pz, pts):
     """Vzdálenost bodů mřížky od lomené čáry."""
     d = np.full(px.shape, 1e9, np.float32)
@@ -150,6 +198,11 @@ def main():
     h = h * valley
     bed = -3.2 * (1 - smooth(w * 0.4, w + 4.0, driver))
     h = h + bed
+    # město na rovině (výška středu náměstí)
+    dtown = rect_dist(px, pz, TOWN_RECT)
+    tc = h[np.abs(c - 100.0).argmin(), np.abs(c - 880.0).argmin()]
+    kt = smooth(0.0, 70.0, dtown)
+    h = h * kt + tc * (1 - kt)
     # dvůr přesně rovný (budovy stojí na terénu)
     dyard = rect_dist(px, pz, L["yard"])
     h = h * smooth(0.0, 25.0, dyard)
@@ -172,6 +225,7 @@ def main():
     noise = fbm(px, pz, 14.0, 3, 21)
     gravel = np.maximum(1 - smooth(1.6, 3.2, ddrive), 1 - smooth(0.0, 4.0 + noise * 6, dyard))
     gravel = np.maximum(gravel, (1 - smooth(4.0, 7.0, droad)) * 0.6)
+    gravel = np.maximum(gravel, (1 - smooth(0.0, 3.0, dtown)) * 0.9)
     mud = np.maximum(1 - smooth(1.0, 2.6, dtrack + noise * 1.5), (1 - smooth(w, w + 6.0, driver)))
     mud = np.maximum(mud, smooth(0.62, 0.8, fbm(px, pz, 60.0, 3, 33)) * 0.5 * smooth(150, 300, dfarm))
     field = 1 - smooth(0.0, 3.0 + noise * 3, dfield)
@@ -205,6 +259,9 @@ def main():
         for b in L["buildings"]:
             if math.hypot(x - b["x"], z - b["z"]) < b["r"] + 14:
                 return False
+        t = TOWN_RECT
+        if t[0] - 25 < x < t[2] + 25 and t[1] - 25 < z < t[3] + 25:
+            return False
         return True
 
     def sample(a, x, z):
