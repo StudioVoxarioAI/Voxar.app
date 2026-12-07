@@ -236,7 +236,7 @@ function M.Work(work, x, z, fx, fz, width, ctx)
                     M.Warn("Zásobník kombajnu je plný – přesyp obilí na vlek [U] nebo do výkupny.")
                 else
                     setCell(p, idx, "3"); changed = changed + 1; touch(p)
-                    kg = kg + M.CROPS[p.crop].yield
+                    kg = kg + M.CROPS[p.crop].yield * ((M.yieldBonus or {})[p.crop] or 1)
                     kind = p.crop
                     if M.Counts(p)["2"] == 0 then p.crop, p.growth = nil, 0 end
                 end
@@ -291,7 +291,7 @@ end
 function M.ContractHarvest(p)
     if not M.Ripe(p) then return 0 end
     local n = M.Counts(p)["2"]
-    local kg = n * M.CROPS[p.crop].yield
+    local kg = n * M.CROPS[p.crop].yield * ((M.yieldBonus or {})[p.crop] or 1)
     local pay = kg * items.Defs[p.crop].sell * 0.75
     M.addMoney(pay)
     M.log(string.format("Firma sklidila %s: %.0f kg %s, po odečtení 25 %% dostáváš %s.", p.name, kg, M.CROPS[p.crop].short,

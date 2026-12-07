@@ -264,6 +264,7 @@ function M.NewDay(day)
     for _, s in ipairs(M.shipments) do
         if day >= s.arrive then
             M.addMoney(s.pay)
+            M.delivered = (M.delivered or 0) + 1
             local c = europe.byId[s.city]
             M.log(string.format("Zásilka %.0f t (%s) dorazila do %s – připsáno %s.", s.kg / 1000, crops.CROPS[s.crop].short,
                 c and c.name or s.city, items.Money(s.pay)), GOOD)
@@ -284,13 +285,15 @@ function M.Serialize()
     for k, o in pairs(M.accepted) do acc[k] = o end
     local done = {}
     for k in pairs(M.done) do done[#done + 1] = k end
-    return { silo = M.silo, shipments = M.shipments, accepted = acc, done = done }
+    return { silo = M.silo, shipments = M.shipments, accepted = acc, done = done, delivered = M.delivered or 0 }
 end
 
 function M.Deserialize(d)
     M.silo = { wheat = 0, barley = 0, rapeseed = 0 }
     M.shipments, M.accepted, M.done = {}, {}, {}
+    M.delivered = 0
     if type(d) ~= "table" then return end
+    M.delivered = tonumber(d.delivered) or 0
     for k, v in pairs(d.silo or {}) do if M.silo[k] then M.silo[k] = tonumber(v) or 0 end end
     for _, s in ipairs(d.shipments or {}) do if type(s) == "table" and s.crop then M.shipments[#M.shipments + 1] = s end end
     for k, o in pairs(d.accepted or {}) do if type(o) == "table" then M.accepted[k] = o end end

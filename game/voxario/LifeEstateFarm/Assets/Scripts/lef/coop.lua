@@ -84,6 +84,7 @@ local function clearHooks()
     animals.net = nil
     animals.remote = false
     crops.remote = false
+    require("lef.build").remote = false
 end
 
 -- ------------------------------------------------------------------ vzdálení hráči (postavy)
@@ -264,7 +265,7 @@ function M.Snapshot()
     local hx, _, hz = player.Pos()
     return { v = VERSION, money = G.money, day = G.day, tod = e.time_of_day or 8, snow = w.snow_cover or 0, wet = w.wetness or 0,
              weather = G.lastWeather, clouds = G.lastClouds, farm = farm.Serialize(), vehicles = vehicles.Serialize(),
-             animals = animals.Serialize(), crops = crops.Serialize(), rail = require("lef.rail").Serialize(), players = list, hx = r1(hx), hz = r1(hz) }
+             animals = animals.Serialize(), crops = crops.Serialize(), rail = require("lef.rail").Serialize(), build = require("lef.build").Serialize(), players = list, hx = r1(hx), hz = r1(hz) }
 end
 
 local function economy()
@@ -471,6 +472,8 @@ local function clientMessage(m)
         end
     elseif m.t == "crsync" then
         crops.ApplyNet(m.c)
+    elseif m.t == "bsync" then
+        if M.role == "client" then require("lef.build").ApplyNet(m.b) end
     elseif m.t == "swsync" then
         for _, e in ipairs(m.s or {}) do
             local s = farm.SwathByUid(e[1])
@@ -564,6 +567,12 @@ function M.Update(dt)
         if M.cropT <= 0 and crops.version ~= M.cropV then
             M.cropT, M.cropV = 1.5, crops.version
             send({ t = "crsync", c = crops.Serialize() })
+        end
+        local build = require("lef.build")
+        M.buildT = (M.buildT or 0) - dt
+        if M.buildT <= 0 and build.version ~= M.buildV then
+            M.buildT, M.buildV = 1.0, build.version
+            send({ t = "bsync", b = build.Serialize() })
         end
         M.swathT = M.swathT - dt
         if M.swathT <= 0 then M.swathT = 10; send(swathSync()) end
