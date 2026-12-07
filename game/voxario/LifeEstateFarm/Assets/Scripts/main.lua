@@ -628,7 +628,7 @@ local function Selftest()
         vehicles.Enter(tr)
         timer.sleep(0.5)
         game.log("SELFTEST silo příjem: " .. tostring(rail.Unload(tr, function(src) vehicles.UpdateLoad(src) end)))
-        look("107-silo-koš", ix + 18, 4, iz + 14, ix, 1.5, iz, 1.5)
+        look("107-silo-koš", ix - 16, 6, iz + 12, ix + 3, 1.0, iz, 1.5)
         vehicles.Exit(true)
         -- výkup a vývoz
         rail.silo.wheat = rail.silo.wheat + 30000
