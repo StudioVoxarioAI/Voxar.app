@@ -418,11 +418,11 @@ local function Selftest()
     -- etapa 5: hra s přítelem – dvě instance hry (VOXARIO_SELFTEST_ONLY=coophost / coopjoin, stejný počítač)
     if only == "coophost" or only == "coopjoin" then
         local function wait(cond, sec)
-            local t0 = os.clock()
-            local w0 = game.time()
+            -- reálný čas (při dvou instancích se software Vulkanem běží hra pod 1 snímek/s)
+            local w0 = os.time()
             while not cond() do
                 timer.sleep(0.1)
-                if game.time() - w0 > sec then return false end
+                if os.time() - w0 > sec then return false end
             end
             return true
         end
@@ -468,7 +468,7 @@ local function Selftest()
         local ok = false
         for _ = 1, 400 do
             if coop.Join("127.0.0.1", char) then
-                ok = wait(function() return coop.role ~= "joining" end, 30) and coop.IsClient()
+                ok = wait(function() return coop.role ~= "joining" end, 240) and coop.IsClient()
                 if ok then break end
             end
             timer.sleep(2)
@@ -972,7 +972,8 @@ function on_gui()
     if G.mode ~= "play" or G.noHud then return end
     local e = env()
     local w = G.weather or {}
-    local city = creator.CityById(G.char.city)
+    -- spoluhráč je na statku hostitele (jeho město)
+    local city = creator.CityById(coop.IsClient() and coop.hostChar and coop.hostChar.city or G.char.city)
     local prompt = nil
     local status, stuck
     if vehicles.driving then

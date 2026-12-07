@@ -393,7 +393,7 @@ function M.Join(addr, char)
     M.role = "joining"
     M.joinChar = char
     M.status = "Připojuji se k " .. host .. "…"
-    M.joinT = game.time()
+    M.joinT = os.time()
     return true
 end
 
@@ -412,6 +412,7 @@ local function clientMessage(m)
         api.StartClient(M.joinChar, m)
         applying = false
         for _, p in ipairs(m.players or {}) do
+            if p.id == 0 then M.hostChar = p.char end
             if p.id ~= M.me then addPlayer(p.id, p.char, p.x or m.hx, p.z or m.hz, p.yaw) end
         end
         lastEco = { money = G.money, hay = farm.barnHay, grass = farm.barnGrass }
@@ -494,7 +495,13 @@ function M.Update(dt)
         end
     end
     for _, e in ipairs(lan.poll() or {}) do
-        if e.type == "message" then
+        if game.env("VOXARIO_SELFTEST_ONLY") and e.type ~= "message" then
+            game.log("LAN událost: " .. tostring(e.type) .. " peer " .. tostring(e.peer) .. " " .. tostring(e.error or e.address or ""))
+        end
+        if e.type == "connect" and M.role == "joining" then
+            -- představit se hostiteli; ten odpoví celým stavem statku
+            lan.send({ t = "hello", v = VERSION, char = M.joinChar })
+        elseif e.type == "message" then
             if M.role == "host" then hostMessage(e.peer, e.data) else clientMessage(e.data) end
         elseif e.type == "disconnect" then
             if M.role == "host" then
@@ -518,7 +525,7 @@ function M.Update(dt)
             return
         end
     end
-    if M.role == "joining" and M.joinT and game.time() - M.joinT > 20 then
+    if M.role == "joining" and M.joinT and os.time() - M.joinT > 60 then
         M.Leave(); M.status = "Hostitel neodpověděl. Zkontroluj adresu a firewall (port " .. M.port .. ")."
     end
     if not M.Active() or G.mode ~= "play" then return end

@@ -385,7 +385,7 @@ function M.NetState()
     local out = {}
     for _, a in ipairs(M.list) do
         out[#out + 1] = { a.kind, math.floor(a.x * 10) / 10, math.floor(a.z * 10) / 10, math.floor(a.yaw), a.state,
-                          math.floor(a.product * 10) / 10, a.hungry, math.floor(a.weight * 10) / 10 }
+                          math.floor(a.product * 10) / 10, a.hungry, math.floor((a.weight or 0) * 10) / 10 }
     end
     return out
 end
