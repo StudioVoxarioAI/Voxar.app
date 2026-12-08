@@ -219,7 +219,9 @@ function M.RebuildParcel(p)
                 local list = groups[model]
                 if not list then list = {}; groups[model] = list end
                 local x, z = p.rect[1] + (i + 0.5) * M.CELL, p.rect[2] + (j + 0.5) * M.CELL
-                list[#list + 1] = { x, hgt[j * p.nx + i + 1], z, ((i * 7 + j * 13) % 4) * 90, 1 }
+                -- řádky slámy navazují podél pole (stejné natočení), ostatní buňky náhodně kvůli opakování
+                local rot = model == "stubble_straw" and ((j % 2) * 180) or ((i * 7 + j * 13) % 4) * 90
+                list[#list + 1] = { x, hgt[j * p.nx + i + 1], z, rot, 1 }
             end
         end
     else
