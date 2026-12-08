@@ -70,7 +70,7 @@ local function installHooks()
     end
     vehicles.OnLoad = function(v)
         if applying or not M.Active() or not v.uid then return end
-        send({ t = "vload", u = v.uid, hay = r1(v.hay), grass = r1(v.grass), grain = r1(v.grain), gk = v.grainKind })
+        send({ t = "vload", u = v.uid, hay = r1(v.hay), grass = r1(v.grass), grain = r1(v.grain), gk = v.grainKind, mn = r1(v.manure) })
     end
     -- pole: spoluhráč posílá práci strojů hostiteli (ten ji provede a rozešle stav parcel)
     crops.OnWork = function(work, x, z, fx, fz, width, crop)
@@ -313,7 +313,7 @@ local function applyShared(m, from)
         if not vehicles.ByUid(m.u) and vehicles.Kinds[m.kind] then vehicles.Spawn(m.kind, m.x, m.z, m.yaw, { uid = m.u }) end
     elseif t == "vload" then
         local v = vehicles.ByUid(m.u)
-        if v then v.hay, v.grass, v.grain, v.grainKind = m.hay, m.grass, m.grain or 0, m.gk; vehicles.UpdateLoad(v) end
+        if v then v.hay, v.grass, v.grain, v.grainKind, v.manure = m.hay, m.grass, m.grain or 0, m.gk, m.mn; vehicles.UpdateLoad(v) end
     elseif t == "vfree" then
         local v = vehicles.ByUid(m.u)
         if v and v.owner == from then v.owner = nil end
@@ -361,9 +361,9 @@ local function hostMessage(from, m)
         applying = false
         relay(m, from)
     elseif m.t == "crw" then
-        if m.w == "plough" or m.w == "sow" or m.w == "harvest" then
+        if m.w == "plough" or m.w == "sow" or m.w == "harvest" or m.w == "spread" then   -- lis jen u hostitele (balíky)
             crops.Work(m.w, tonumber(m.x) or 0, tonumber(m.z) or 0, tonumber(m.fx) or 0, tonumber(m.fz) or 1,
-                min(6, tonumber(m.wd) or 3), { crop = crops.CROPS[m.crop or ""] and m.crop or nil, day = G.day })
+                min(m.w == "spread" and 8 or 6, tonumber(m.wd) or 3), { crop = crops.CROPS[m.crop or ""] and m.crop or nil, day = G.day })
         end
     elseif m.t == "delta" then
         -- peníze a stodola: klient posílá rozdíly, host je sečte a rozešle výsledek

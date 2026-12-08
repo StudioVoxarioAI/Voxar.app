@@ -120,7 +120,8 @@ function M.Draw()
                 amountButtons("w", function(a) M.Withdraw(a == "all" and M.savings or a) end, { 100, 500, 2000, "all" })
                 ui.end_tab()
             end
-            if ui.tab("Pozemky") then
+            if ui.tab("Pozemky", M.selTab == "land") then
+                M.selTab = nil
                 crops.DrawBankTab(type(M.day) == "function" and M.day() or 1)
                 ui.end_tab()
             end

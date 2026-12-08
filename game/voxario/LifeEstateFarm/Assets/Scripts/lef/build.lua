@@ -141,8 +141,14 @@ M.PLANS = {
         stages = { { name = "Základ", need = { beton = 2 }, hours = 2, labor = 250 },
                    { name = "Stěny a úly", need = { rezivo = 2, barva = 1 }, hours = 5, labor = 450 },
                    { name = "Střecha", need = { tasky = 4, late = 2 }, hours = 3, labor = 350 } } },
+    dairy = { name = "Mléčnice", price = 520, w = 9.0, d = 7.0, sign = { 5.2, 3.0 },
+        desc = "Bílená mléčnice 8 × 6 m s nerezovou kádí, máselnicí a regálem na zrání sýrů. Z mléka tu uděláš " ..
+            "máslo, tvaroh, sýr a kozí sýr [E u dveří] – ve stánku u silnice se prodají mnohem dráž než mléko.",
+        stages = { { name = "Základy", need = { beton = 6 }, hours = 4, labor = 600 },
+                   { name = "Zdivo a okna", need = { cihly = 2, okno = 3, malta = 4 }, hours = 8, labor = 1300 },
+                   { name = "Střecha a vybavení", need = { tasky = 6, late = 3, plech = 4 }, hours = 6, labor = 1000 } } },
 }
-M.PLAN_ORDER = { "beehouse", "greenhouse", "machine_shed", "grain_store" }
+M.PLAN_ORDER = { "beehouse", "dairy", "greenhouse", "machine_shed", "grain_store" }
 
 function M.BuyPlan(kind)
     local p = M.PLANS[kind]
@@ -546,6 +552,7 @@ function M.DoorPoint(kind)
     local s = siteOf(kind)
     if not s then return nil end
     if kind == "greenhouse" then return toWorld(s, 8.6, 0) end
+    if kind == "dairy" then return toWorld(s, 2.2, 3.7) end
     return toWorld(s, 0, 2.6)
 end
 
@@ -806,6 +813,8 @@ function M.Draw(day, rail, europe)
                                 ui.label(string.format("Zelenina k sklizni: %.0f kg (u dveří [E])", M.veg), TEXT)
                             elseif s.kind == "beehouse" then
                                 ui.label(string.format("Med: %.1f kg (u včelína [E])", M.honey), TEXT)
+                            elseif s.kind == "dairy" then
+                                ui.label("Zpracování mléka u dveří [E]: máslo, tvaroh, sýr, kozí sýr", TEXT)
                             end
                         else
                             local st = p.stages[s.stage]
