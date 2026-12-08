@@ -63,9 +63,10 @@ function M.UpdatePile()
 end
 
 -- denní přírůstek od zvířat; counts = { druh = počet }
-function M.NewDay(counts)
+function M.NewDay(counts, factor)
     local add = 0
     for kind, n in pairs(counts or {}) do add = add + (M.PER_DAY[kind] or 0) * n end
+    add = add * (factor or 1)      -- podestýlka ze slámy (lef/straw.lua) přidá až 30 %
     if add <= 0 then return 0 end
     local before = M.manure
     M.manure = min(M.CAP, M.manure + add)

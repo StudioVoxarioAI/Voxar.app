@@ -13,7 +13,7 @@ local KEYS = {
     { "Ve stroji", {
         { "W / S", "plyn, brzda a couvání" }, { "A / D", "zatáčení" }, { "E", "vystoupit (stát na místě)" },
         { "H", "zapojit / odpojit nářadí" }, { "L", "spustit / zvednout nářadí" }, { "C", "osivo secího stroje" },
-        { "U", "vysypat obilí / naložit hnůj u hnojiště" }, { "F", "natankovat (u pumpy nebo vlastní nádrže)" },
+        { "U", "vysypat obilí / naložit hnůj / naložit a složit balíky" }, { "F", "natankovat (u pumpy nebo vlastní nádrže)" },
         { "T", "odtah z bláta / dovoz nafty" }, { "V", "pohled z kabiny" } } },
     { "Okna a statek", {
         { "J", "deník – úkoly a dopisy" }, { "K", "kronika – statistiky a úspěchy" }, { "B", "opravy domu a stavby" }, { "R", "otočit stavbu při umisťování" },

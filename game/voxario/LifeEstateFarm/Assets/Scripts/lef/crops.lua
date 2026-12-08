@@ -16,6 +16,7 @@ local ACCENT, TEXT, DIM, GOOD = "#e9c46a", "#f1ede2", "#a9b3a3", "#9fd38a"
 
 M.CELL = 5.0
 M.PRICE_HA = 6500
+M.STRAW_CELL = { wheat = 14, barley = 12 }   -- kg slámy z buňky po žních (řepka slámu nedává)
 M.MANURE_CELL = 60          -- kg hnoje na buňku 5 x 5 m (24 t/ha)
 M.SOIL_START = 0.75
 -- růst za herní den podle měsíce (1 = plný růst); need = součet do zralosti
@@ -159,7 +160,7 @@ function M.SoilText(p)
 end
 
 function M.Counts(p)
-    local n = { ["0"] = 0, ["1"] = 0, ["2"] = 0, ["3"] = 0 }
+    local n = { ["0"] = 0, ["1"] = 0, ["2"] = 0, ["3"] = 0, ["4"] = 0 }
     for c in p.cells:gmatch(".") do n[c] = (n[c] or 0) + 1 end
     return n
 end
@@ -181,7 +182,7 @@ local function sownModel(p)
     return c.tall
 end
 
-local MODEL_OF = { ["0"] = "stubble", ["1"] = "soil_ploughed", ["3"] = "stubble" }
+local MODEL_OF = { ["0"] = "stubble", ["1"] = "soil_ploughed", ["3"] = "stubble", ["4"] = "stubble_straw" }
 
 -- ------------------------------------------------------------------ vykreslení
 -- výška buňky = nejvyšší bod terénu pod ní (porost a země shora nesmí terén prořezávat)
@@ -214,7 +215,7 @@ function M.RebuildParcel(p)
             for i = 0, p.nx - 1 do
                 local c = cellAt(p, j * p.nx + i + 1)
                 local model = c == "2" and sown or MODEL_OF[c]
-                if c ~= "2" and fertAt(p, j * p.nx + i + 1) then model = c == "1" and "soil_manure" or "stubble_manure" end
+                if c ~= "2" and c ~= "4" and fertAt(p, j * p.nx + i + 1) then model = c == "1" and "soil_manure" or "stubble_manure" end
                 local list = groups[model]
                 if not list then list = {}; groups[model] = list end
                 local x, z = p.rect[1] + (i + 0.5) * M.CELL, p.rect[2] + (j + 0.5) * M.CELL
@@ -272,8 +273,12 @@ function M.Work(work, x, z, fx, fz, width, ctx)
         local p, idx = M.At(x + lx * o, z + lz * o)
         if p and p.owned then
             local c = cellAt(p, idx)
-            if work == "plough" and (c == "0" or c == "3") then
+            if work == "plough" and (c == "0" or c == "3" or c == "4") then
                 setCell(p, idx, "1"); changed = changed + 1; touch(p)
+            elseif work == "bale" and c == "4" then
+                -- lis: řádek slámy -> strniště, kg slámy do komory
+                setCell(p, idx, "3"); changed = changed + 1; touch(p)
+                kg = kg + (M.STRAW_CELL[p.strawKind or "wheat"] or 12)
             elseif work == "spread" and not fertAt(p, idx) then
                 -- rozmetadlo: ctx.manure = hnůj v korbě (u spoluhráče ho hostitel neodečítá – nil)
                 if not ctx or ctx.manure == nil or ctx.manure >= M.MANURE_CELL then
@@ -305,7 +310,8 @@ function M.Work(work, x, z, fx, fz, width, ctx)
                 elseif ctx and ctx.free and ctx.free < kg + M.CROPS[p.crop].yield then
                     M.Warn("Zásobník kombajnu je plný – přesyp obilí na vlek [U] nebo do výkupny.")
                 else
-                    setCell(p, idx, "3"); changed = changed + 1; touch(p)
+                    setCell(p, idx, M.STRAW_CELL[p.crop] and "4" or "3"); changed = changed + 1; touch(p)
+                    if M.STRAW_CELL[p.crop] then p.strawKind = p.crop end
                     kg = kg + M.CROPS[p.crop].yield * ((M.yieldBonus or {})[p.crop] or 1) * M.CellFactor(p, idx)
                     kind = p.crop
                     if M.Counts(p)["2"] == 0 then M.Settle(p, p.crop); p.crop, p.growth = nil, 0 end
@@ -315,7 +321,7 @@ function M.Work(work, x, z, fx, fz, width, ctx)
     end
     if changed > 0 and work == "spread" and M.OnSpread then M.OnSpread(changed * M.MANURE_CELL) end
     if changed > 0 and M.OnWork and M.remote then M.OnWork(work, x, z, fx, fz, width, ctx and ctx.crop or M.seedCrop) end
-    if kg > 0 and M.OnHarvest then M.OnHarvest(kg) end
+    if kg > 0 and work == "harvest" and M.OnHarvest then M.OnHarvest(kg) end
     return changed, kg, kind
 end
 
@@ -381,7 +387,7 @@ end
 function M.Serialize()
     local out = {}
     for _, p in ipairs(M.parcels) do
-        if p.owned then out[p.id] = { crop = p.crop, growth = p.growth, cells = p.cells, fert = p.fert, soil = p.soil, prev = p.prev } end
+        if p.owned then out[p.id] = { crop = p.crop, growth = p.growth, cells = p.cells, fert = p.fert, soil = p.soil, prev = p.prev, sk = p.strawKind } end
     end
     return { parcels = out, seedCrop = M.seedCrop, heap = M.heapState and M.heapState() or nil }
 end
@@ -404,6 +410,7 @@ function M.Deserialize(d)
             if type(s.fert) == "string" and #s.fert == p.nx * p.nz then p.fert = s.fert end
             p.soil = tonumber(s.soil) or M.SOIL_START
             p.prev = M.CROPS[s.prev or ""] and s.prev or nil
+            p.strawKind = M.STRAW_CELL[s.sk or ""] and s.sk or nil
         end
     end
 end
@@ -456,7 +463,8 @@ function M.DrawBankTab(day)
                     st = string.format("%s: %d %% růstu%s, oseto %d buněk", c.name, floor(min(1, p.growth / c.need) * 100),
                         M.Ripe(p) and " – ZRALÉ" or "", n["2"])
                 else
-                    st = string.format("zoráno %d / %d buněk, strniště %d", n["1"], p.nx * p.nz, n["0"] + n["3"])
+                    st = string.format("zoráno %d / %d buněk, strniště %d", n["1"], p.nx * p.nz, n["0"] + n["3"] + n["4"])
+                    if n["4"] > 0 then st = st .. string.format(", řádky slámy %d (lis)", n["4"]) end
                 end
                 ui.label("  " .. st, DIM)
                 ui.label("  Půda: " .. M.SoilText(p) .. string.format(" – výnos %d %%", floor(M.ParcelFactor(p, p.crop) * 100 + 0.5)),

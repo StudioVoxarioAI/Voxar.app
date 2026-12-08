@@ -13,6 +13,7 @@ local player = require("lef.player")
 local farm = require("lef.farm")
 local crops = require("lef.crops")
 local items = require("lef.items")
+local straw = require("lef.straw")
 
 local M = { list = {}, driving = nil, cam = { yaw = 0, pitch = 14, distance = 9.5, fp = false }, log = nil }
 local sin, cos, rad, deg, sqrt, exp, abs, max, min, atan = math.sin, math.cos, math.rad, math.deg, math.sqrt, math.exp,
@@ -24,7 +25,7 @@ M.Kinds = {
     tractor = { name = "Traktor 45 k", short = "traktoru", model = "Models/machines/tractor.glb", fit = 2.7, yawFix = 90,
                 length = 3.8, width = 1.85, wheelbase = 2.25, rear = 1.55, front = 1.9, seat = { 0.35, 1.55 }, maxSpeed = 10.5,
                 reverse = 3.5, accel = 3.2, brake = 5.5, power = 1.0, mass = 2600, drive = true, offroad = 1.0, price = 7900, fuelCap = 110, fuelRate = 8.0,
-                tows = { trailer = true, mower = true, car_trailer = true, plough = true, seeder = true, spreader = true } },
+                tows = { trailer = true, mower = true, car_trailer = true, plough = true, seeder = true, spreader = true, baler = true } },
     trailer = { name = "Vlek na seno", model = "Models/machines/trailer.glb", fit = 1.71, yawFix = 90, length = 6.0, width = 1.85,
                 drawbar = 4.1, mass = 1400, cap = 1500, price = 2200, fillY = 1.12, fillScale = { 1.4, 1.6 } },
     -- osobní a užitková auta (bez značek); hatchback tvarem podle běžného levného evropského supermini (typ Sandero III)
@@ -67,6 +68,10 @@ M.Kinds = {
     spreader = { name = "Rozmetadlo hnoje 6 t", model = "Models/machines/spreader.glb", fit = 2.47, yawFix = 90, length = 5.8,
                  width = 2.7, drawbar = 3.45, mass = 2300, manureCap = 6000, price = 5200, work = "spread", workSpeed = 4.5,
                  spread = 8.0, label = "rozmetadlo", verb = "rozmetá", drag = 0.03, fillY = 1.08, fillOff = -0.1 },
+    -- etapa 15: svinovací lis (model kódem z tools/lef_straw.py), sběrač 2,2 m, balík 280 kg padá za lis
+    baler = { name = "Svinovací lis na balíky", model = "Models/machines/baler.glb", fit = 2.07, yawFix = 90, length = 4.3,
+              width = 2.4, drawbar = 3.1, mass = 2300, price = 6900, work = "bale", workSpeed = 3.3, pickup = 2.2,
+              label = "lis", verb = "lisuje", drag = 0.05 },
     combine = { eye = 3.5, name = "Kombajn s lištou 4,5 m", short = "kombajnu", model = "Models/machines/combine.glb", fit = 3.8,
                 yawFix = 90, length = 8.0, width = 3.4, wheelbase = 3.8, rear = 4.1, front = 4.0, seat = { 2.0, 3.0 }, maxSpeed = 7.5,
                 reverse = 2.5, accel = 1.8, brake = 4.5, power = 1.0, mass = 10500, drive = true, offroad = 1.0, price = 39000,
@@ -126,6 +131,7 @@ function M.Remove(v)
     if v.fill then entity.destroy(v.fill) end
     if v.rope then entity.destroy(v.rope) end
     if v.dust then entity.destroy(v.dust) end
+    for _, id in ipairs(v.baleIds or {}) do entity.destroy(id) end
     entity.destroy(v.id)
     for i, o in ipairs(M.list) do if o == v then table.remove(M.list, i); break end end
 end
@@ -142,7 +148,7 @@ function M.Serialize()
     end
     for _, v in ipairs(M.list) do
         out[#out + 1] = { kind = v.kind, x = v.x, z = v.z, yaw = v.yaw, sink = v.sink, hay = v.hay, grass = v.grass,
-                          lowered = v.lowered, uid = v.uid, fuel = v.fuel, grain = v.grain, manure = v.manure, grainKind = v.grainKind, hitch = v.hitch and v.hitch.index or nil, towBy = v.towBy and v.towBy.index or nil }
+                          lowered = v.lowered, uid = v.uid, fuel = v.fuel, grain = v.grain, manure = v.manure, bales = v.bales, straw = v.straw, grainKind = v.grainKind, hitch = v.hitch and v.hitch.index or nil, towBy = v.towBy and v.towBy.index or nil }
     end
     return out
 end
@@ -153,7 +159,7 @@ function M.Deserialize(list)
     for _, d in ipairs(list) do
         if M.Kinds[d.kind] then
             M.Spawn(d.kind, d.x, d.z, d.yaw, { sink = d.sink or 0, hay = d.hay or 0, grass = d.grass or 0, lowered = d.lowered, uid = d.uid,
-                                               fuel = d.fuel, grain = d.grain or 0, grainKind = d.grainKind, manure = d.manure })
+                                               fuel = d.fuel, grain = d.grain or 0, grainKind = d.grainKind, manure = d.manure, bales = d.bales, straw = d.straw })
         end
     end
     for i, d in ipairs(list) do
@@ -169,7 +175,7 @@ function M.Deserialize(list)
 end
 
 -- ------------------------------------------------------------------ náklad vleku (seno)
-function M.Load(v) return (v.hay or 0) + (v.grass or 0) + (v.grain or 0) + (v.manure or 0) end
+function M.Load(v) return (v.hay or 0) + (v.grass or 0) + (v.grain or 0) + (v.manure or 0) + (v.bales or 0) * straw.BALE_KG end
 -- barva zrna na vleku
 local GRAIN_COLOR = { wheat = { 0.86, 0.7, 0.36 }, barley = { 0.9, 0.78, 0.48 }, rapeseed = { 0.2, 0.15, 0.12 } }
 
@@ -186,7 +192,7 @@ function M.UpdateLoad(v)
         if M.OnLoad then M.OnLoad(v) end
         return
     end
-    local kg = M.Load(v)
+    local kg = M.Load(v) - (v.bales or 0) * straw.BALE_KG
     local want = kg > 5
     if want and not v.fill then
         v.fill = _G.world.spawn("Models/farm/hay_swath.glb", v.x, v.y, v.z, { name = "Náklad sena" })
@@ -253,6 +259,26 @@ local function terrainPose(v)
     return (hf + hb + hl + hr) * 0.25, pitch, roll
 end
 
+-- balíky slámy na vleku: 4 dole, 3 nahoře, osou podél vleku
+local BALE_SLOTS = { { -1.875, 0 }, { -0.625, 0 }, { 0.625, 0 }, { 1.875, 0 }, { -1.25, 1 }, { 0, 1 }, { 1.25, 1 } }
+function M.PlaceBales(v)
+    local n = v.bales or 0
+    v.baleIds = v.baleIds or {}
+    while #v.baleIds > n do entity.destroy(table.remove(v.baleIds)) end
+    while #v.baleIds < n and #v.baleIds < #BALE_SLOTS do
+        v.baleIds[#v.baleIds + 1] = _G.world.spawn("Models/farm/bale_round.glb", v.x, v.y, v.z, { name = "Balík na vleku" })
+    end
+    if n == 0 then return end
+    local fx, fz = fwd(v.yaw)
+    local off = (v.k.fillOff or 0.6) - 0.2
+    for i, id in ipairs(v.baleIds) do
+        local sl = BALE_SLOTS[i]
+        local a = off + sl[1]
+        entity.set_position(id, v.x + fx * a, v.y + (v.k.fillY or 1.12) - 0.08 + sl[2] * 1.12, v.z + fz * a)
+        entity.set_rotation(id, 0, v.yaw + 90, 0)
+    end
+end
+
 function M.Place(v)
     local y, pitch, roll = terrainPose(v)
     v.y = y - (v.sink or 0)
@@ -264,6 +290,7 @@ function M.Place(v)
     else
         entity.set_rotation(v.id, -pitch, v.yaw, roll)
     end
+    if v.k.cap and v.kind == "trailer" then M.PlaceBales(v) end
     if v.fill then
         local fx, fz = fwd(v.yaw)
         local off = v.k.fillOff or 0.6
@@ -575,7 +602,23 @@ function M.Step(v, dt, inp, wet)
         if v.workAcc >= 1.25 then
             v.workAcc = 0
             local n
-            if imp.k.work == "spread" then
+            if imp.k.work == "bale" then
+                local bx, bz = fwd(imp.yaw)
+                if crops.remote then
+                    n = 0
+                    if M.log then M.log("Lisovat slámu může jen hostitel hry.", "#ffb27a") end
+                    imp.lowered = false
+                else
+                    local kg
+                    n, kg = crops.Work("bale", imp.x + bx * 1.3, imp.z + bz * 1.3, bx, bz, imp.k.pickup, {})
+                    imp.straw = (imp.straw or 0) + (kg or 0)
+                    if imp.straw >= straw.BALE_KG then
+                        imp.straw = imp.straw - straw.BALE_KG
+                        straw.Drop(imp.x - bx * 2.3, imp.z - bz * 2.3, imp.yaw + 90)
+                        if M.log then M.log(string.format("Balík slámy hotový (%d. balík).", straw.made), "#cfe3b8") end
+                    end
+                end
+            elseif imp.k.work == "spread" then
                 -- rozmetadlo: pruh za válci, hnůj ubývá z korby
                 local bx, bz = fwd(imp.yaw)
                 local ctx = { manure = not crops.remote and (imp.manure or 0) or nil }

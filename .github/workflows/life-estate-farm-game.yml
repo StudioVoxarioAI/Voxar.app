@@ -183,6 +183,17 @@ jobs:
           for k in "hnojiště" "hnůj od zvířat" "nakládka hnoje" "rozmetání" "výnos podle půdy" "úrodnost po sklizni" "dovoz hnoje" "hnojiště pěšky" "půda po načtení"; do
             grep -q "SELFTEST $k: true" soil.log || { echo "::error::Půda: $k nesedí"; grep "SELFTEST" soil.log; exit 1; }
           done
+      - name: Samotest (sláma a balíky – lis, vlek, stoh, podestýlka)
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP"
+          VOXARIO_SELFTEST_ONLY=straw VOXARIO_NO_AUDIO=1 timeout 1200 xvfb-run -a -s "-screen 0 1600x900x24" ./game/LifeEstateFarm --selftest "$GITHUB_WORKSPACE/selftest" 2>&1 | tee "$GITHUB_WORKSPACE/straw.log"
+          cd "$GITHUB_WORKSPACE"
+          if grep -E "Script error|disabled after repeated errors" straw.log; then echo "::error::Chyba skriptu"; exit 1; fi
+          grep -q "SELFTEST hotovo" straw.log || { echo "::error::Samotest slámy nedoběhl"; exit 1; }
+          for k in "řádky slámy" "lisování" "nakládka balíků" "stoh" "podestýlka" "prodej slámy" "stoh pěšky" "sláma po načtení"; do
+            grep -q "SELFTEST $k: true" straw.log || { echo "::error::Sláma: $k nesedí"; grep "SELFTEST" straw.log; exit 1; }
+          done
       - name: Samotest (hra s přítelem – dvě instance)
         run: |
           cd "$RUNNER_TEMP"

@@ -361,7 +361,7 @@ local function hostMessage(from, m)
         applying = false
         relay(m, from)
     elseif m.t == "crw" then
-        if m.w == "plough" or m.w == "sow" or m.w == "harvest" or m.w == "spread" then
+        if m.w == "plough" or m.w == "sow" or m.w == "harvest" or m.w == "spread" then   -- lis jen u hostitele (balíky)
             crops.Work(m.w, tonumber(m.x) or 0, tonumber(m.z) or 0, tonumber(m.fx) or 0, tonumber(m.fz) or 1,
                 min(m.w == "spread" and 8 or 6, tonumber(m.wd) or 3), { crop = crops.CROPS[m.crop or ""] and m.crop or nil, day = G.day })
         end

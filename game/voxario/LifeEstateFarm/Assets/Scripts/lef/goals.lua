@@ -7,7 +7,7 @@ local M = { open = false, stats = {}, unlocked = {}, yearStart = nil, year = 1, 
             toast = nil, toastT = 0, checkT = 0 }
 local ACCENT, TEXT, DIM, GOOD, BAR = "#e9c46a", "#f1ede2", "#a9b3a3", "#9fd36b", "#26302a"
 
-local STAT_KEYS = { "earned", "spent", "harvestKg", "hayKg", "km", "eggs", "manureKg" }
+local STAT_KEYS = { "earned", "spent", "harvestKg", "hayKg", "km", "eggs", "manureKg", "bales" }
 
 local function zero()
     local s = {}
@@ -53,6 +53,8 @@ local ACH = {
       prog = function(c) return c.s.manureKg end, need = 6000, reward = 200, unit = "kg" },
     { id = "soil100", name = "Živá půda", desc = "Zvedni úrodnost některé parcely na 100 %",
       prog = function(c) return c.bestSoil or 0 end, need = 100, reward = 600, unit = "%" },
+    { id = "bale20", name = "Balíkář", desc = "Nalisuj 20 balíků slámy",
+      prog = function(c) return c.s.bales or 0 end, need = 20, reward = 300 },
     { id = "train1", name = "Až do Hamburku", desc = "Doruč vlakem první zásilku",
       prog = function(c) return c.rail.delivered or 0 end, need = 1, reward = 400 },
     { id = "train10", name = "Obchodník Evropy", desc = "Doruč vlakem 10 zásilek",
@@ -111,6 +113,7 @@ function M.Money(v)
 end
 function M.Harvest(kg) M.stats.harvestKg = M.stats.harvestKg + (kg or 0) end
 function M.Hay(kg) M.stats.hayKg = M.stats.hayKg + (kg or 0) end
+function M.Bale() M.stats.bales = (M.stats.bales or 0) + 1 end
 function M.Manure(kg) M.stats.manureKg = (M.stats.manureKg or 0) + (kg or 0) end
 
 -- vzdálenost: poloha hráče nebo stroje každý snímek; skoky (teleport, autobus, načtení) se nepočítají

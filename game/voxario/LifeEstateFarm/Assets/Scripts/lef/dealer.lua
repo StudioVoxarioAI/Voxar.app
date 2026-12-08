@@ -9,7 +9,7 @@ local M = { open = false }
 local ACCENT, TEXT, DIM = "#e9c46a", "#f1ede2", "#a9b3a3"
 M.SELL_BACK = 0.6
 M.TOW_PRICE = 140
-M.ORDER = { "tractor", "trailer", "mower", "plough", "seeder", "spreader", "combine" }
+M.ORDER = { "tractor", "trailer", "mower", "plough", "seeder", "spreader", "baler", "combine" }
 M.CARS = { "hatchback", "crossover", "estate", "suv", "pickup", "van", "car_trailer" }
 M.INFO = {
     tractor = "Kolový traktor 45 k s kabinou. Tahá vlek a žací stroj, na laně vytáhne uvízlý stroj. Na mokrém poli a v hlíně " ..
@@ -19,6 +19,8 @@ M.INFO = {
     plough = "Nesený otočný pluh, pět radlic, záběr 3 m. Zapoj za traktor (H), na vlastním poli spusť (L) a jeď do 11 km/h. " ..
              "Zorané pole se pak oseje secím strojem.",
     seeder = "Nesený secí stroj, záběr 3,6 m. Osivo (C) vybereš v traktoru, platí se při setí. Seje jen na zorané pole a jen v čas setí.",
+    baler = "Svinovací lis s pevnou komorou a sběračem 2,2 m. Po žních pšenice a ječmene zůstane na strništi řádek slámy – " ..
+            "lis ho sebere (L) a každých 280 kg vyhodí kulatý balík. Balíky nalož na vlek (U) a slož do stohu u stodoly.",
     spreader = "Tandemové rozmetadlo hnoje 6 t se dvěma svislými válci, záběr 8 m. Zapoj za traktor (H), naložíš ho u hnojiště " ..
                "za stodolou (U) a na poli spustíš (L). Pohnojená buňka dá o 20 % víc a vrací půdě úrodnost.",
     combine = "Samojízdný kombajn s obilní lištou 4,5 m a zásobníkem 6 t. L spustí lištu, U přesype obilí na vlek, " ..
