@@ -182,7 +182,7 @@ function M.UpdateLoad(v)
         elseif f <= 0.01 and v.fill then
             entity.destroy(v.fill); v.fill = nil
         end
-        if v.fill then entity.set_scale(v.fill, 1, 0.25 + f * 1.45, 1) end
+        if v.fill then entity.set_scale(v.fill, 1, 0.25 + f * 1.45, 1); M.Place(v) end
         if M.OnLoad then M.OnLoad(v) end
         return
     end
