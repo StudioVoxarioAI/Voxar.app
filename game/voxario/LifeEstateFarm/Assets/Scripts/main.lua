@@ -980,7 +980,7 @@ local function Selftest()
         local tr, sp
         for _, v in ipairs(vehicles.list) do if v.kind == "tractor" then tr = v elseif v.kind == "spreader" then sp = v end end
         local function put(v, x, z, yaw) v.x, v.z, v.yaw, v.v, v.sink = x, z, yaw, 0, 0; vehicles.Place(v) end
-        local fx, fz = soil.Front(5.0)
+        local fx, fz = soil.Front(9.5)
         put(sp, fx, fz, 90); put(tr, fx + sp.k.drawbar + tr.k.rear, fz, 90)
         tr.hitch, sp.towedBy, tr.implement = sp, tr, sp
         local loadMsg = soil.Load(sp); vehicles.UpdateLoad(sp)

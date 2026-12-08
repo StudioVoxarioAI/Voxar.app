@@ -31,6 +31,13 @@ function M.Build()
     local h = M.HEAP
     local y = world.Height(h.x, h.z)
     M.ents.pad = _G.world.spawn("Models/farm/manure_pad.glb", h.x, y, h.z, { yaw = h.yaw, collider = "mesh", name = "Hnojiště" })
+    -- tráva na betonu a na příjezdu neroste
+    if world.grass and _G.world.grass_cut then
+        for _, d in ipairs({ -6, -2, 2, 6, 10 }) do
+            local fx, fz = M.Front(d)
+            _G.world.grass_cut(world.grass, fx, fz, 6.5, 0)
+        end
+    end
     M.UpdatePile()
 end
 

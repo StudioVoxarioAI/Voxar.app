@@ -34,8 +34,8 @@ FARM = F.HERE.parent / "Assets" / "Models" / "farm"
 PAINT = dict(name="spreader red paint", color=(0.55, 0.09, 0.06), roughness=0.5, metallic=0.35)
 PAINT_WORN = dict(name="spreader worn", color=(0.33, 0.18, 0.12), roughness=0.8, metallic=0.2)
 RUBBER = dict(name="tyre rubber", color=(0.04, 0.04, 0.04), roughness=0.92)
-RIM = dict(name="rim", color=(0.72, 0.6, 0.12), roughness=0.45, metallic=0.6)
-MANURE = dict(name="manure", color=(0.24, 0.17, 0.11), roughness=0.95)
+RIM = dict(name="rim", color=(0.42, 0.34, 0.08), roughness=0.6, metallic=0.5)
+MANURE = dict(name="manure", color=(0.13, 0.09, 0.055), roughness=0.97)
 
 
 def save(b: Builder, out, name):
@@ -155,10 +155,10 @@ def lumpy(sx, sz, height, nx, nz, seed, edge=0.12, dome=True):
             I += [[a, a + nx + 1, a + 1], [a + 1, a + nx + 1, a + nx + 2]]
     m = Mesh(P, np.array(I))
     rng = np.random.default_rng(seed)
-    shade = 0.7 + 0.5 * n + rng.normal(0, 0.06, len(P))
-    straw = rng.random(len(P)) < 0.12
+    shade = 0.45 + 0.35 * n + rng.normal(0, 0.05, len(P))
+    straw = rng.random(len(P)) < 0.08
     col = np.stack([shade, shade, shade], 1)
-    col[straw] = np.array([2.1, 1.9, 1.3]) * rng.uniform(0.8, 1.1, (straw.sum(), 1))
+    col[straw] = np.array([1.5, 1.35, 0.95]) * rng.uniform(0.8, 1.0, (straw.sum(), 1))
     m.C[:, :3] = col
     return m
 
@@ -194,18 +194,22 @@ def manure_specks(img, seed, n, light=False):
     rng = np.random.default_rng(seed)
     d = ImageDraw.Draw(img)
     W = img.size[0]
+    a = np.asarray(img, np.float32)
+    a = a * 0.72 + np.array([70, 52, 36]) * 0.28          # celkově tmavší a hnědší (rozhozený hnůj)
+    img = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
+    d = ImageDraw.Draw(img)
     for _ in range(n):
         x, y = rng.uniform(0, W), rng.uniform(0, W)
-        r = rng.uniform(2, 7)
-        k = rng.uniform(0.6, 1.1)
-        c = (int(58 * k), int(40 * k), int(26 * k))
+        r = rng.uniform(1.0, 3.2)
+        k = rng.uniform(0.75, 1.15)
+        c = (int(84 * k), int(62 * k), int(42 * k))
         d.ellipse([x - r, y - r * rng.uniform(0.5, 1), x + r, y + r], fill=c)
         if rng.random() < 0.35:   # stébla slámy z podestýlky
             L = rng.uniform(5, 14)
             a = rng.uniform(0, math.pi)
             s = rng.uniform(0.8, 1.05)
             d.line([(x, y), (x + math.cos(a) * L, y + math.sin(a) * L)], fill=(int(176 * s), int(150 * s), int(92 * s)), width=2)
-    return img.filter(ImageFilter.GaussianBlur(0.6))
+    return img.filter(ImageFilter.GaussianBlur(0.9))
 
 
 def manure_cells():
