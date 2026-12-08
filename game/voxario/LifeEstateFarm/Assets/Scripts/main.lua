@@ -41,6 +41,7 @@ local build = require("lef.build")
 local story = require("lef.story")
 local guide = require("lef.guide")
 local goals = require("lef.goals")
+local soil = require("lef.soil")
 
 local G = { mode = "menu", money = 250, day = 1, char = nil, menuOpen = false, lastTod = nil, held = nil, heldId = nil }
 _G.lef = G
@@ -81,6 +82,16 @@ build.Bind(getMoney, addMoney, log)
 story.Bind(getMoney, addMoney, log)
 goals.Bind(getMoney, addMoney, log)
 crops.OnHarvest = function(kg) goals.Harvest(kg) end
+soil.Bind(getMoney, addMoney, log)
+crops.OnSpread = function(kg) goals.Manure(kg); soil.total = soil.total + kg end
+crops.heapState = function() return math.floor(soil.manure + 0.5) end
+crops.applyHeap = function(v) soil.manure = tonumber(v) or soil.manure; soil.UpdatePile() end
+-- denní hnůj od zvířat na hnojiště
+local function animalCounts()
+    local c = {}
+    for _, kind in ipairs(animals.ORDER) do c[kind] = animals.Count(kind) end
+    return c
+end
 farm.OnHay = function(kg) goals.Hay(kg) end
 build.OnEvent = function(kind) story.Event(kind) end
 hud.parcels = crops.MapRects
@@ -104,7 +115,7 @@ local function newDay(n)
     bank.NewDay(n)
     for d = G.day - n + 1, G.day do
         animals.NewDay(d)
-        if not coop.IsClient() then crops.NewDay(d); rail.NewDay(d); build.NewDay(d) end
+        if not coop.IsClient() then crops.NewDay(d); rail.NewDay(d); build.NewDay(d); soil.NewDay(animalCounts()) end
     end
     crops.day = G.day
     seasons.ApplySun(G.day)
@@ -170,7 +181,7 @@ function G.Save()
     local e = env()
     settings.set(saveKey(), { v = 1, money = G.money, day = G.day, tod = e.time_of_day or 8, x = x, z = z, yaw = player.facing,
         fp = player.cam.fp, inv = inventory.Serialize(), needs = needs.Serialize(), farm = farm.Serialize(),
-        vehicles = vehicles.Serialize(), bank = bank.Serialize(), animals = animals.Serialize(), npc = npc.Serialize(), crops = crops.Serialize(), rail = rail.Serialize(), build = build.Serialize(), story = story.Serialize(), guide = guide.Serialize(), goals = goals.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
+        vehicles = vehicles.Serialize(), bank = bank.Serialize(), animals = animals.Serialize(), npc = npc.Serialize(), crops = crops.Serialize(), rail = rail.Serialize(), build = build.Serialize(), story = story.Serialize(), guide = guide.Serialize(), goals = goals.Serialize(), soil = soil.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
     if settings.save then settings.save() end
 end
 
@@ -216,6 +227,7 @@ function G.StartGame(char, snap)
         story.Deserialize(nil); story.remote = true
         guide.Deserialize(nil)
         goals.Deserialize(nil)
+        soil.Deserialize({ manure = type(snap.crops) == "table" and snap.crops.heap or 0 })
         _G.world.environment({ time_of_day = snap.tod or 8 })
         _G.world.weather({ snow_cover = tonumber(snap.snow) or 0, wetness = tonumber(snap.wet) or 0 })
         if type(snap.weather) == "table" then _G.world.weather(snap.weather) end
@@ -237,6 +249,7 @@ function G.StartGame(char, snap)
         story.Deserialize(data.story); story.remote = false
         guide.Deserialize(data.guide)
         goals.Deserialize(data.goals)
+        soil.Deserialize(data.soil)
         _G.world.environment({ time_of_day = data.tod or 8 })
         _G.world.weather({ snow_cover = tonumber(data.snow) or 0 })
         if data.fp and not player.cam.fp then player.ToggleView() end
@@ -257,6 +270,7 @@ function G.StartGame(char, snap)
         story.NewGame(char); story.remote = false
         guide.NewGame()
         goals.NewGame()
+        soil.NewGame()
         if G.selftest or game.env("VOXARIO_SELFTEST_ONLY") then story.popup, story.queue = nil, nil; guide.welcome = false end
         _G.world.environment({ time_of_day = 7.5 })
         if options.s.fp then player.ToggleView() end
@@ -269,6 +283,7 @@ function G.StartGame(char, snap)
     town.Build()
     crops.day = G.day
     crops.Build(G.day)
+    soil.Build()
     do
         local home = creator.CityById(coop.IsClient() and coop.hostChar and coop.hostChar.city or char.city)
         rail.home = europe.byId[home.id] or { id = home.id, name = home.name, lat = home.lat or 50, lon = home.lon or 14 }
@@ -291,6 +306,7 @@ function G.ToMenu()
     npc.Destroy()
     town.Destroy(); town.Close()
     crops.Destroy()
+    soil.Destroy()
     rail.Destroy(); rail.Close()
     build.Destroy(); build.Close(); story.open, story.popup = false, nil
     guide.Close(); guide.tip = nil; goals.Close(); goals.toast = nil
@@ -340,6 +356,9 @@ local function interaction()
         if rp then return rp, rfn end
         local bp, bfn = build.Interaction()
         if bp then return bp, bfn end
+        local px, _, pz = player.Pos()
+        local sp, sfn = soil.Interaction(px, pz, coop.IsClient())
+        if sp then return sp, sfn end
     end
     local tractor = vehicles.Nearest(1.6, "drive")
     if tractor and tractor.owner and coop.Active() then
@@ -924,6 +943,125 @@ local function Selftest()
         for _ in pairs(goals.unlocked) do n = n + 1 end
         game.log(string.format("SELFTEST kronika po načtení: %s", tostring(goals.stats.earned == st.earned and
             goals.stats.harvestKg == st.harvest and goals.year == st.year and n == st.n)))
+        settings.set("lef.save.selftest", nil)
+        game.log("SELFTEST hotovo")
+        game.quit()
+        return
+    end
+    -- etapa 14: půda a hnojení – hnojiště, rozmetadlo, úrodnost, střídání plodin (VOXARIO_SELFTEST_ONLY=soil)
+    if only == "soil" then
+        settings.set("lef.save.selftest", nil)
+        local char = { id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" }
+        G.StartGame(char)
+        G.noLook, G.freeCam = true, true
+        G.money = 60000
+        _G.world.environment({ time_of_day = 10.5 })
+        _G.world.weather({ rain = 0, clouds = 0.25, snow = 0, wetness = 0 })
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(4.0)
+        local H = soil.HEAP
+        local function look(name, x, y, z, tx, ty, tz, wait)
+            lookFrom(x, world.Height(x, z) + y, z, tx, world.Height(tx, tz) + ty, tz); timer.sleep(wait or 2.0); shot(name)
+        end
+        game.log(string.format("SELFTEST hnojiště: %s (%.0f kg, hromada %s, výška terénu %.2f až %.2f)",
+            tostring(soil.manure == soil.START and soil.ents.pad ~= nil and soil.ents.pile ~= nil), soil.manure,
+            tostring(soil.ents.pile ~= nil), world.Height(H.x - 7, H.z - 4), world.Height(H.x + 7, H.z + 4)))
+        -- denní přírůstek od zvířat
+        local want = 0
+        for kind, n in pairs(animalCounts()) do want = want + (soil.PER_DAY[kind] or 0) * n end
+        local m0 = soil.manure
+        newDay(1)
+        game.log(string.format("SELFTEST hnůj od zvířat: %s (+%.1f kg, čekáno %.1f)", tostring(want > 0 and math.abs(soil.manure - m0 - want) < 0.01),
+            soil.manure - m0, want))
+        soil.manure = 26000; soil.UpdatePile()
+        look("151-hnojiste", H.x + 16, 5.0, H.z + 13, H.x, 0.8, H.z, 2.0)
+        -- rozmetadlo za traktorem u hnojiště
+        dealer.Buy("tractor"); dealer.Buy("spreader")
+        local tr, sp
+        for _, v in ipairs(vehicles.list) do if v.kind == "tractor" then tr = v elseif v.kind == "spreader" then sp = v end end
+        local function put(v, x, z, yaw) v.x, v.z, v.yaw, v.v, v.sink = x, z, yaw, 0, 0; vehicles.Place(v) end
+        local fx, fz = soil.Front(5.0)
+        put(sp, fx, fz, 90); put(tr, fx + sp.k.drawbar + tr.k.rear, fz, 90)
+        tr.hitch, sp.towedBy, tr.implement = sp, tr, sp
+        local loadMsg = soil.Load(sp); vehicles.UpdateLoad(sp)
+        game.log(string.format("SELFTEST nakládka hnoje: %s (%s)", tostring(soil.Near(sp) and sp.manure == sp.k.manureCap and
+            soil.manure == 26000 - sp.k.manureCap), loadMsg))
+        look("152-rozmetadlo-nalozene", fx + 2, 2.6, fz + 9, fx - 1, 1.2, fz, 2.0)
+        -- rozmetání na vlastní parcele
+        local p = crops.StartParcel()
+        local r = p.rect
+        local lane = r[2] + 14
+        put(tr, r[1] + 6 + sp.k.drawbar + tr.k.rear, lane, 90); put(sp, r[1] + 6, lane, 90)
+        sp.lowered = true
+        local g0 = goals.stats.manureKg or 0
+        vehicles.Enter(tr)
+        vehicles.autopilot = function() return { throttle = 1, steer = 0, handbrake = false } end
+        timer.sleep(8)
+        lookFrom(sp.x - 12, sp.y + 4.0, sp.z + 11, sp.x + 2, sp.y + 1.0, sp.z); timer.sleep(0.4); shot("153-rozmetani")
+        timer.sleep(6)
+        vehicles.autopilot = function() return { throttle = 0, steer = 0, handbrake = true } end
+        timer.sleep(0.6)
+        vehicles.autopilot = nil
+        vehicles.Exit(true)
+        local nf = crops.FertCount(p)
+        game.log(string.format("SELFTEST rozmetání: %s (pohnojeno %d buněk, v korbě %.0f kg, kronika %.0f kg, rychlost max %.1f km/h)",
+            tostring(nf > 0 and math.abs(sp.k.manureCap - sp.manure - nf * crops.MANURE_CELL) < 0.5 and
+                math.abs((goals.stats.manureKg or 0) - g0 - nf * crops.MANURE_CELL) < 0.5), nf, sp.manure, (goals.stats.manureKg or 0) - g0,
+            sp.k.workSpeed * 3.6))
+        crops.Update(1.0)
+        timer.sleep(0.8)
+        look("154-pohnojene-pole", tr.x - 6, 6.0, lane - 22, tr.x - 30, 0.2, lane, 1.5)
+        -- výnos podle úrodnosti, hnoje a předplodiny
+        local fi, ni
+        for i = 1, #p.fert do
+            if p.fert:sub(i, i) == "1" then fi = fi or i else ni = ni or i end
+        end
+        p.soil, p.prev = 0.75, nil
+        local base = 0.6 + 0.5 * 0.75
+        local okF = math.abs(crops.CellFactor(p, fi, "barley") - base * 1.2) < 1e-6 and math.abs(crops.CellFactor(p, ni, "barley") - base) < 1e-6
+        p.prev = "barley"
+        local okSame = math.abs(crops.CellFactor(p, ni, "barley") - base * 0.85) < 1e-6
+        local okRot = math.abs(crops.CellFactor(p, ni, "wheat") - base * 1.08) < 1e-6
+        game.log(string.format("SELFTEST výnos podle půdy: %s (hnůj %s, stejná plodina %s, střídání %s)", tostring(okF and okSame and okRot),
+            tostring(okF), tostring(okSame), tostring(okRot)))
+        -- úrodnost po sklizni: celá parcela pohnojená, pak bez hnoje
+        local saveFert = p.fert
+        p.soil, p.prev, p.fert = 0.75, nil, string.rep("1", #p.cells)
+        crops.Settle(p, "wheat")
+        local s1 = p.soil
+        crops.Settle(p, "wheat")
+        local s2 = p.soil
+        game.log(string.format("SELFTEST úrodnost po sklizni: %s (s hnojem %.2f, bez hnoje %.2f, hnůj spotřebován %s)",
+            tostring(math.abs(s1 - 0.91) < 1e-6 and math.abs(s2 - 0.77) < 1e-6 and crops.FertCount(p) == 0), s1, s2,
+            tostring(crops.FertCount(p) == 0)))
+        p.soil, p.prev, p.fert = 0.62, "wheat", saveFert
+        crops.Update(1.0)
+        bank.open, bank.selTab = true, "land"
+        timer.sleep(1.0); shot("155-banka-puda")
+        bank.open = false
+        -- dovoz hnoje od souseda
+        soil.manure = 0; soil.UpdatePile()
+        local mb = G.money
+        local okBuy = soil.Buy()
+        game.log(string.format("SELFTEST dovoz hnoje: %s (%.0f kg za %.2f)", tostring(okBuy and soil.manure == soil.BUY_KG and
+            math.abs(mb - G.money - soil.BUY_PRICE) < 0.01), soil.manure, mb - G.money))
+        local px, pz = soil.Front(3.0)
+        local ip = soil.Interaction(px, pz, false)
+        game.log("SELFTEST hnojiště pěšky: " .. tostring(ip ~= nil and ip:find("Hnojiště", 1, true) ~= nil))
+        -- uložení a načtení
+        local st = { manure = soil.manure, fert = p.fert, soil = p.soil, prev = p.prev, sp = sp.manure }
+        G.Save()
+        G.ToMenu()
+        timer.sleep(1.5)
+        G.StartGame(char)
+        G.noLook, G.freeCam = true, true
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(1.5)
+        local q = crops.StartParcel()
+        local sp2
+        for _, v in ipairs(vehicles.list) do if v.kind == "spreader" then sp2 = v end end
+        game.log(string.format("SELFTEST půda po načtení: %s", tostring(soil.manure == st.manure and q.fert == st.fert and
+            math.abs(q.soil - st.soil) < 1e-6 and q.prev == st.prev and sp2 ~= nil and math.abs((sp2.manure or 0) - st.sp) < 0.5)))
         settings.set("lef.save.selftest", nil)
         game.log("SELFTEST hotovo")
         game.quit()
@@ -1774,18 +1912,31 @@ local function machineKeys()
             log(t.mower.lowered and "Žací lišty spuštěné – jeď pomalu po louce." or "Žací lišty zvednuté.")
         elseif imp then
             imp.lowered = not imp.lowered
-            log(imp.lowered and (imp.k.work == "plough" and "Pluh spuštěný – orej vlastní pole pruh vedle pruhu."
-                or "Secí stroj spuštěný – seje se " .. crops.CROPS[crops.seedCrop].short .. " na zorané pole.") or
-                (imp.k.label:gsub("^%l", string.upper) .. " zvednutý."))
+            if imp.lowered and imp.k.work == "spread" and (imp.manure or 0) < crops.MANURE_CELL then
+                imp.lowered = false
+                log("Rozmetadlo je prázdné – naložíš ho u hnojiště za stodolou [U].", "#ffb27a")
+            elseif imp.k.work == "spread" then
+                log(imp.lowered and string.format("Rozmetadlo spuštěné – rozmetá hnůj pruhem 8 m (v korbě %.1f t, stačí na %.2f ha).",
+                    imp.manure / 1000, imp.manure / crops.MANURE_CELL * 25 / 10000) or "Rozmetadlo vypnuté.")
+            else
+                log(imp.lowered and (imp.k.work == "plough" and "Pluh spuštěný – orej vlastní pole pruh vedle pruhu."
+                    or "Secí stroj spuštěný – seje se " .. crops.CROPS[crops.seedCrop].short .. " na zorané pole.") or
+                    (imp.k.label:gsub("^%l", string.upper) .. " zvednutý."))
+            end
         elseif t.k.car then log("Auto nemá nesený stroj.")
-        else log("Za traktorem není nesený stroj (žací stroj, pluh, secí stroj).") end
+        else log("Za traktorem není pracovní stroj (žací stroj, pluh, secí stroj, rozmetadlo).") end
     end
     if input.pressed("C") and t.implement and t.implement.kind == "seeder" then
         local c = crops.CycleSeed()
         log(string.format("Osivo: %s (setí %s–%s, %s za buňku 5×5 m).", c.name, seasons.MONTHS[c.sow[1]], seasons.MONTHS[c.sow[2]],
             items.Money(c.seed)))
     end
-    if input.pressed("U") and build.NearIntake(t) then
+    local sp = t.hitch and t.hitch.k.manureCap and t.hitch
+    if input.pressed("U") and sp and soil.Near(sp) then
+        if coop.IsClient() then log("Hnojiště spravuje hostitel – hnůj naloží on.", "#ffb27a")
+        elseif math.abs(t.v) > 0.5 then log("Při nakládání zastav.")
+        else log(soil.Load(sp)); vehicles.UpdateLoad(sp) end
+    elseif input.pressed("U") and build.NearIntake(t) then
         log(build.UnloadGrain(t, function(src) if src.k.cap then vehicles.UpdateLoad(src) end end) or "")
         story.Event("grain")
     elseif input.pressed("U") and rail.NearIntake(t) then
@@ -1928,17 +2079,22 @@ end
 
 function G.GoalsCtx()
     local owned = 0
-    for _, p in ipairs(crops.parcels or {}) do if p.owned then owned = owned + 1 end end
+    local best = 0
+    for _, p in ipairs(crops.parcels or {}) do
+        if p.owned then owned = owned + 1; best = math.max(best, math.floor((p.soil or 0) * 100 + 0.5)) end
+    end
     local _, _, year = seasons.Date(G.day)
     return { money = G.money, day = G.day, year = year, build = build, rail = rail, owned = owned,
-             animals = animals.Count(), storyDone = story.done }
+             animals = animals.Count(), storyDone = story.done, bestSoil = best }
 end
 
 function G.GuideCtx()
     local w = G.weather or {}
-    local owned = 0
-    for _, p in ipairs(crops.parcels or {}) do if p.owned then owned = owned + 1 end end
-    return { needs = needs, driving = vehicles.driving ~= nil, tod = G.tod or 12, day = G.day, money = G.money,
+    local owned, minSoil = 0, 1
+    for _, p in ipairs(crops.parcels or {}) do
+        if p.owned then owned = owned + 1; minSoil = math.min(minSoil, p.soil or 1) end
+    end
+    return { minSoil = minSoil, needs = needs, driving = vehicles.driving ~= nil, tod = G.tod or 12, day = G.day, money = G.money,
              roofLeaks = build.RoofLeaks(), raining = (w.rain or 0) > 0.2, chapter = story.chapter or 1, owned = owned,
              hay = farm.CarryKg() + farm.BarrowLoad() }
 end
@@ -2018,11 +2174,16 @@ function on_gui()
             elseif vehicles.NearHitch(t) then prompt = "[H] Zapojit: " .. vehicles.NearHitch(t).k.name
             elseif t.k.fuelCap and build.NearTank(t) and math.abs(t.v) < 0.5 then
                 prompt = string.format("[F] Natankovat z vlastní nádrže (%.0f l)", build.diesel)
+            elseif t.hitch and t.hitch.k.manureCap and soil.Near(t.hitch) and (t.hitch.manure or 0) < t.hitch.k.manureCap - 1 then
+                prompt = string.format("[U] Naložit hnůj (na hnojišti %.1f t, v rozmetadle %.1f / %.0f t)", soil.manure / 1000,
+                    (t.hitch.manure or 0) / 1000, t.hitch.k.manureCap / 1000)
             elseif build.NearIntake(t) then prompt = string.format("[U] Vysypat %.0f kg obilí do vlastního skladu", build.NearIntake(t).grain or 0)
             elseif rail.NearIntake(t) then prompt = string.format("[U] Vysypat %.0f kg obilí do sila", rail.NearIntake(t).grain or 0)
             elseif t.k.combine and (t.grain or 0) > 1 and vehicles.UnloadTarget(t) then prompt = "[U] Přesypat obilí na " .. vehicles.UnloadTarget(t).k.name:lower()
             elseif t.k.combine and (t.grain or 0) > 1 and G.NearShop(t) then prompt = "[U] Prodat obilí výkupně"
             elseif t.k.combine and not t.lowered and crops.At(t.x, t.z) then prompt = "[L] Spustit lištu"
+            elseif t.implement and t.implement.k.work == "spread" and not t.implement.lowered and crops.At(t.x, t.z) then
+                prompt = string.format("[L] Spustit rozmetadlo (hnůj %.1f t)", (t.implement.manure or 0) / 1000)
             elseif t.implement and t.implement.k.work and not t.implement.lowered and crops.At(t.x, t.z) then
                 prompt = "[L] Spustit " .. t.implement.k.label .. (t.implement.kind == "seeder" and "  ·  [C] osivo: " .. crops.CROPS[crops.seedCrop].short or "")
             elseif t.mower and not t.mower.lowered and world.MeadowAt(t.x, t.z) then prompt = "[L] Spustit žací lišty"

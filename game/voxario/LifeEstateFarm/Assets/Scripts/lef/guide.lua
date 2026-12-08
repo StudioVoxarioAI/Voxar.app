@@ -13,7 +13,7 @@ local KEYS = {
     { "Ve stroji", {
         { "W / S", "plyn, brzda a couvání" }, { "A / D", "zatáčení" }, { "E", "vystoupit (stát na místě)" },
         { "H", "zapojit / odpojit nářadí" }, { "L", "spustit / zvednout nářadí" }, { "C", "osivo secího stroje" },
-        { "U", "vysypat obilí (kombajn, sklad, silo)" }, { "F", "natankovat (u pumpy nebo vlastní nádrže)" },
+        { "U", "vysypat obilí / naložit hnůj u hnojiště" }, { "F", "natankovat (u pumpy nebo vlastní nádrže)" },
         { "T", "odtah z bláta / dovoz nafty" }, { "V", "pohled z kabiny" } } },
     { "Okna a statek", {
         { "J", "deník – úkoly a dopisy" }, { "K", "kronika – statistiky a úspěchy" }, { "B", "opravy domu a stavby" }, { "R", "otočit stavbu při umisťování" },
@@ -41,6 +41,8 @@ local TIPS = {
       text = "Okno staveb [B]: opravy domu po kouskách a plány nových budov. Plány se kupují v obchodě." },
     { id = "field", cond = function(c) return c.chapter >= 5 and c.owned < 2 end,
       text = "Další pole koupíš v bance (záložka Pole). Orbu, setí a sklizeň uděláš stroji od prodejce strojů." },
+    { id = "soil", cond = function(c) return (c.minSoil or 1) < 0.55 end,
+      text = "Půda na tvém poli je vyčerpaná a dává méně. Rozvez na ni hnůj z hnojiště za stodolou (rozmetadlo od prodejce strojů) a střídej plodiny." },
     { id = "money", cond = function(c) return c.day >= 3 and c.money < 40 end,
       text = "Dochází peníze? Prodej seno nebo zeleninu, vezmi si zakázku u sousedů, nebo úvěr v bance." },
 }
