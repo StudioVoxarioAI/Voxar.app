@@ -161,6 +161,17 @@ jobs:
           grep -q "SELFTEST hotovo" play.log || { echo "::error::Samotest hratelnosti nedoběhl"; exit 1; }
           grep -q "SELFTEST uložení a načtení: true" play.log || { echo "::error::Uložení a načtení hry nesedí"; grep "SELFTEST uložení" play.log; exit 1; }
           grep -q "SELFTEST tip hlad: true" play.log || { echo "::error::Tipy nefungují"; exit 1; }
+      - name: Samotest (kronika statku – statistiky, úspěchy, roční vyúčtování)
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP"
+          VOXARIO_SELFTEST_ONLY=chronicle VOXARIO_NO_AUDIO=1 timeout 900 xvfb-run -a -s "-screen 0 1600x900x24" ./game/LifeEstateFarm --selftest "$GITHUB_WORKSPACE/selftest" 2>&1 | tee "$GITHUB_WORKSPACE/chronicle.log"
+          cd "$GITHUB_WORKSPACE"
+          if grep -E "Script error|disabled after repeated errors" chronicle.log; then echo "::error::Chyba skriptu"; exit 1; fi
+          grep -q "SELFTEST hotovo" chronicle.log || { echo "::error::Samotest kroniky nedoběhl"; exit 1; }
+          for k in "statistiky peněz" "úspěchy" "úspěch se neopakuje" "vzdálenost" "roční vyúčtování" "kronika po načtení"; do
+            grep -q "SELFTEST $k: true" chronicle.log || { echo "::error::Kronika: $k nesedí"; grep "SELFTEST" chronicle.log; exit 1; }
+          done
       - name: Samotest (hra s přítelem – dvě instance)
         run: |
           cd "$RUNNER_TEMP"

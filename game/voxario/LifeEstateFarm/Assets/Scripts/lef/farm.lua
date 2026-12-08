@@ -7,6 +7,9 @@ local inventory = require("lef.inventory")
 local items = require("lef.items")
 
 local M = { swaths = {}, barnHay = 0, barnGrass = 0, cells = {}, log = nil }
+
+-- háček pro kroniku statku (přepíše main.lua)
+function M.OnHay(kg) end
 local CELL = 2.0
 local CARRY = 20          -- kg v náručí / batohu
 local BARROW_CAP = 80     -- kg v kolečku
@@ -337,6 +340,7 @@ function M.UnloadToBarn()
         if c.Changed then c.Changed() end
     end
     M.barnHay = M.barnHay + hay
+    if hay > 0 and M.OnHay then M.OnHay(hay) end
     M.barnGrass = M.barnGrass + grass
     M.UpdateBarnBales()
     return hay, grass
