@@ -44,6 +44,7 @@ local goals = require("lef.goals")
 local soil = require("lef.soil")
 local straw = require("lef.straw")
 local dairy = require("lef.dairy")
+local orchard = require("lef.orchard")
 
 local G = { mode = "menu", money = 250, day = 1, char = nil, menuOpen = false, lastTod = nil, held = nil, heldId = nil }
 _G.lef = G
@@ -90,6 +91,9 @@ straw.OnBale = function() goals.Bale() end
 dairy.Bind(getMoney, addMoney, log)
 dairy.OnMade = function(kg) goals.Dairy(kg) end
 dairy.OnSold = function(eur) goals.Stall(eur) end
+orchard.Bind(getMoney, addMoney, log)
+orchard.OnPick = function(kg) goals.Fruit(kg) end
+orchard.OnPress = function(n, id) if id == "juice" then goals.Juice(n) end end
 crops.OnSpread = function(kg) goals.Manure(kg); soil.total = soil.total + kg end
 crops.heapState = function() return math.floor(soil.manure + 0.5) end
 crops.applyHeap = function(v) soil.manure = tonumber(v) or soil.manure; soil.UpdatePile() end
@@ -131,6 +135,7 @@ local function newDay(n)
         if not coop.IsClient() then crops.NewDay(d); rail.NewDay(d); build.NewDay(d)
             local cnt = animalCounts()
             soil.NewDay(cnt, straw.NewDay(cnt))
+            orchard.NewDay(d)
         end
     end
     crops.day = G.day
@@ -181,6 +186,7 @@ function G.Work(hours, msg)
     return true
 end
 build.workFn = function(h, msg) return G.Work(h, msg) end
+orchard.workFn = function(h, msg) return G.Work(h, msg) end
 
 local function saveKey() return "lef.save." .. (G.char and G.char.id or "test") end
 local function coopKey() return "lef.coop." .. (G.char and G.char.id or "test") end
@@ -197,7 +203,7 @@ function G.Save()
     local e = env()
     settings.set(saveKey(), { v = 1, money = G.money, day = G.day, tod = e.time_of_day or 8, x = x, z = z, yaw = player.facing,
         fp = player.cam.fp, inv = inventory.Serialize(), needs = needs.Serialize(), farm = farm.Serialize(),
-        vehicles = vehicles.Serialize(), bank = bank.Serialize(), animals = animals.Serialize(), npc = npc.Serialize(), crops = crops.Serialize(), rail = rail.Serialize(), build = build.Serialize(), story = story.Serialize(), guide = guide.Serialize(), goals = goals.Serialize(), soil = soil.Serialize(), straw = straw.Serialize(), dairy = dairy.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
+        vehicles = vehicles.Serialize(), bank = bank.Serialize(), animals = animals.Serialize(), npc = npc.Serialize(), crops = crops.Serialize(), rail = rail.Serialize(), build = build.Serialize(), story = story.Serialize(), guide = guide.Serialize(), goals = goals.Serialize(), soil = soil.Serialize(), straw = straw.Serialize(), dairy = dairy.Serialize(), orchard = orchard.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
     if settings.save then settings.save() end
 end
 
@@ -246,6 +252,7 @@ function G.StartGame(char, snap)
         soil.Deserialize({ manure = type(snap.crops) == "table" and snap.crops.heap or 0 })
         straw.Deserialize(nil)
         dairy.Deserialize(nil)
+        orchard.Deserialize(nil)
         _G.world.environment({ time_of_day = snap.tod or 8 })
         _G.world.weather({ snow_cover = tonumber(snap.snow) or 0, wetness = tonumber(snap.wet) or 0 })
         if type(snap.weather) == "table" then _G.world.weather(snap.weather) end
@@ -270,6 +277,12 @@ function G.StartGame(char, snap)
         soil.Deserialize(data.soil)
         straw.Deserialize(data.straw)
         dairy.Deserialize(data.dairy)
+        orchard.Deserialize(data.orchard)
+        -- uložení ze starší verze: nové části statku dostanou výchozí stav, hráč se to dozví
+        if data.soil == nil or data.straw == nil or data.dairy == nil or data.orchard == nil then
+            G.upgraded = true
+            log("Hra je aktualizovaná – tvůj statek zůstal. Nově: hnojiště, sláma a balíky, stánek u silnice a plány mléčnice a sadu.", "#e9c46a")
+        end
         _G.world.environment({ time_of_day = data.tod or 8 })
         _G.world.weather({ snow_cover = tonumber(data.snow) or 0 })
         if data.fp and not player.cam.fp then player.ToggleView() end
@@ -293,6 +306,7 @@ function G.StartGame(char, snap)
         soil.NewGame()
         straw.NewGame()
         dairy.NewGame()
+        orchard.NewGame()
         if G.selftest or game.env("VOXARIO_SELFTEST_ONLY") then story.popup, story.queue = nil, nil; guide.welcome = false end
         _G.world.environment({ time_of_day = 7.5 })
         if options.s.fp then player.ToggleView() end
@@ -308,6 +322,7 @@ function G.StartGame(char, snap)
     soil.Build()
     straw.Build()
     dairy.Build()
+    orchard.Build()
     do
         local home = creator.CityById(coop.IsClient() and coop.hostChar and coop.hostChar.city or char.city)
         rail.home = europe.byId[home.id] or { id = home.id, name = home.name, lat = home.lat or 50, lon = home.lon or 14 }
@@ -333,6 +348,7 @@ function G.ToMenu()
     soil.Destroy()
     straw.Destroy()
     dairy.Destroy(); dairy.Close()
+    orchard.Destroy(); orchard.Close()
     rail.Destroy(); rail.Close()
     build.Destroy(); build.Close(); story.open, story.popup = false, nil
     guide.Close(); guide.tip = nil; goals.Close(); goals.toast = nil
@@ -389,6 +405,8 @@ local function interaction()
         if stp then return stp, stfn end
         local dp, dfn = dairy.Interaction(px, pz, coop.IsClient(), G.AbsHours())
         if dp then return dp, dfn end
+        local op, ofn = orchard.Interaction(px, pz, coop.IsClient(), G.AbsHours())
+        if op then return op, ofn end
     end
     local tractor = vehicles.Nearest(1.6, "drive")
     if tractor and tractor.owner and coop.Active() then
@@ -638,6 +656,7 @@ local function Selftest()
             if not joined then game.quit(); return end
             local money0 = G.money
             local swaths0 = #farm.swaths
+            local milk0 = inventory.Count("milk")
             -- počkat na chat a změny od spoluhráče
             wait(function() return #coop.chat > 0 and #farm.swaths > swaths0 and G.money < money0 end, 300)
             local p
@@ -652,6 +671,10 @@ local function Selftest()
                 G.noLook, G.freeCam = false, false
             end
             coop.Say("vítej na statku")
+            -- spoluhráč vyloží vejce na stánek a odevzdá mléko do mléčnice
+            local okAct = wait(function() return (dairy.stall.egg or 0) >= 6 and inventory.Count("milk") >= milk0 + 4.9 end, 300)
+            game.log(string.format("SELFTEST coop host: zboží od spoluhráče: %s (vejce na pultu %.0f, mléko %.1f l)", tostring(okAct),
+                dairy.stall.egg or 0, inventory.Count("milk")))
             wait(function() for _ in pairs(coop.players) do return false end return true end, 300)
             game.log("SELFTEST coop host: spoluhráč odešel, hotovo")
             game.quit()
@@ -681,6 +704,14 @@ local function Selftest()
         farm.SpawnSwath(mx - 3, mz, 90, 4, 0, 0)
         farm.MowStrip(mx, mz + 4, 1, 0, 3, 90)
         player.Teleport(mx + 1.5, mz - 1.5, 200)
+        -- stánek u silnice a mléčnice: spoluhráč použije stejné [E] akce jako ve hře
+        inventory.Add("egg", 6)
+        local _, putFn = dairy.Interaction(dairy.STALL.x, dairy.STALL.z, true, G.AbsHours())
+        if putFn then putFn() end
+        inventory.Add("milk", 5)
+        coop.Act("milk", { milk = 5 }); inventory.Remove("milk", 5)
+        local gone = wait(function() return inventory.Count("egg") < 0.5 and inventory.Count("milk") < 0.05 end, 30)
+        game.log("SELFTEST coop klient: zboží předáno = " .. tostring(putFn ~= nil and gone))
         wait(function() return #coop.chat > 1 end, 120)
         game.log("SELFTEST coop klient: odpověď hostitele = " .. tostring(coop.chat[#coop.chat].text))
         if host then
@@ -973,6 +1004,194 @@ local function Selftest()
         for _ in pairs(goals.unlocked) do n = n + 1 end
         game.log(string.format("SELFTEST kronika po načtení: %s", tostring(goals.stats.earned == st.earned and
             goals.stats.harvestKg == st.harvest and goals.year == st.year and n == st.n)))
+        settings.set("lef.save.selftest", nil)
+        game.log("SELFTEST hotovo")
+        game.quit()
+        return
+    end
+    -- aktualizace: uložení z LEF 0.7.0 (tests/saves/lef_0.7.0.json) se musí načíst bez mazání světa (VOXARIO_SELFTEST_ONLY=upgrade)
+    if only == "upgrade" then
+        local raw = settings.get("lef.save.upgrade")
+        game.log("SELFTEST staré uložení nalezeno: " .. tostring(raw ~= nil))
+        local char = { id = "upgrade", name = "Petr Starý", gender = "m", outfit = "work", height = 1.0, city = "praha" }
+        G.StartGame(char)
+        G.noLook, G.freeCam = true, true
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(2.0)
+        game.log("SELFTEST starý den a peníze: " .. tostring(G.day == 7 and math.abs(G.money - 4321.5) < 0.01) .. " (den " .. tostring(G.day) .. ", " .. tostring(G.money) .. ")")
+        game.log("SELFTEST starý inventář: " .. tostring(inventory.Count("milk") == 12 and inventory.Count("egg") == 9))
+        game.log("SELFTEST oznámení o aktualizaci: " .. tostring(G.upgraded == true))
+        game.log("SELFTEST nové části ve výchozím stavu: " .. tostring(straw.stack > 0 and soil.START ~= nil and not build.Built("dairy") and not build.Built("orchard")))
+        local fh = world.buildings.farmhouse
+        do
+            local x, z = world.ToWorld("farmhouse", -3, 19)
+            local tx, tz = world.ToWorld("farmhouse", -1, 0)
+            lookFrom(x, fh.y + 3.2, z, tx, fh.y + 3.0, tz)
+        end
+        timer.sleep(1.0); shot("191-aktualizace")
+        -- běžný chod po aktualizaci: nový den, stánek, uložení a znovunačtení ve novém formátu
+        local okDay = pcall(newDay)
+        game.log("SELFTEST nový den po aktualizaci: " .. tostring(okDay))
+        G.Save()
+        G.ToMenu()
+        timer.sleep(1.0)
+        G.upgraded = nil
+        G.StartGame(char)
+        G.noLook, G.freeCam = true, true
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(1.0)
+        local nd = settings.get("lef.save.upgrade")
+        game.log("SELFTEST nový formát uložen: " .. tostring(type(nd) == "table" and nd.orchard ~= nil and nd.dairy ~= nil and nd.straw ~= nil))
+        game.log("SELFTEST po znovunačtení bez oznámení: " .. tostring(G.upgraded ~= true and inventory.Count("milk") == 12))
+        game.log("SELFTEST hotovo")
+        game.quit()
+        return
+    end
+    -- etapa 17: ovocný sad a moštárna (VOXARIO_SELFTEST_ONLY=orchard)
+    if only == "orchard" then
+        settings.set("lef.save.selftest", nil)
+        local char = { id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" }
+        G.StartGame(char)
+        G.noLook, G.freeCam = true, true
+        G.money = 60000
+        _G.world.environment({ time_of_day = 10.0 })
+        _G.world.weather({ rain = 0, clouds = 0.3, snow_cover = 0 })
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(1.5)
+        G.noHud = true
+        local fh = world.buildings.farmhouse
+        local ox, oz, oyaw
+        for r = 30, 145, 5 do
+            for a = 0, 350, 10 do
+                local x, z = fh.x + math.sin(math.rad(a)) * r, fh.z + math.cos(math.rad(a)) * r
+                if not ox and build.CheckPlace("orchard", x, z, (a + 180) % 360) then ox, oz, oyaw = x, z, (a + 180) % 360 end
+            end
+            if ox then break end
+        end
+        build.BuyPlan("orchard")
+        local placed = ox and build.Place("orchard", ox, oz, oyaw)
+        local site = build.sites[#build.sites]
+        if placed then for _ = 1, 3 do build.HireCrew(site); newDay(1) end end
+        _G.world.environment({ time_of_day = 10.0 })
+        timer.sleep(0.5)
+        game.log(string.format("SELFTEST sad postaven: %s (fáze %d, %.0f %.0f, stromů %d)", tostring(placed and orchard.HasOrchard() and
+            #orchard.trees == #orchard.TREES), site and site.stage or 0, ox or 0, oz or 0, #orchard.trees))
+        local gy = world.Height(ox or 0, oz or 0)
+        local function overview(name)
+            local cx, cz = orchard.ToWorld(site, -4, 26)
+            local tx, tz = orchard.ToWorld(site, 0, -2)
+            lookFrom(cx, gy + 9, cz, tx, gy + 1.5, tz)
+            timer.sleep(1.8); shot(name)
+        end
+        overview("181-sad")
+        -- zrání: najít dny v srpnu a v listopadu
+        local jul, nov, dec
+        for d = 1, 2000 do
+            local m = (seasons.Date(d))
+            if m == 7 and not jul then jul = d end
+            if m == 11 and jul and not nov then nov = d end
+            if m == 12 and nov and not dec then dec = d end
+        end
+        for d = jul, nov - 1 do orchard.NewDay(d) end      -- červenec až říjen (říjen je u švestek měsíc odkladu)
+        local capA, capP = orchard.Capacity("apple"), orchard.Capacity("plum")
+        local bees = build.Built("beehouse") and 1.1 or 1.0
+        local KA, KP = orchard.KINDS.apple, orchard.KINDS.plum
+        game.log(string.format("SELFTEST zrání: %s (jablka %.0f / %d kg, švestky %.0f / %d kg)", tostring(
+            math.abs(orchard.fruit.apple - math.min(capA, KA.perMonth * 3 * 10 * bees)) < 0.01 and
+            math.abs(orchard.fruit.plum - math.min(capP, KP.perMonth * 3 * 4 * bees)) < 0.01),
+            orchard.fruit.apple, capA, orchard.fruit.plum, capP))
+        timer.sleep(0.5)
+        game.log(string.format("SELFTEST stromy s plody: %s (%d stromů)", tostring(orchard.ripeShown.apple and orchard.ripeShown.plum and
+            #orchard.trees == #orchard.TREES), #orchard.trees))
+        overview("182-sad-ovoce")
+        do
+            local t = orchard.TREES[3]
+            local tx, tz = orchard.ToWorld(site, t[1], t[2])
+            local cx, cz = orchard.ToWorld(site, t[1] - 2.2, t[2] + 3.6)
+            lookFrom(cx, gy + 2.2, cz, tx, gy + 2.0, tz)
+            timer.sleep(1.2); shot("183-jablon")
+        end
+        -- česání do beden
+        needs.energy = 100
+        local total = orchard.fruit.apple + orchard.fruit.plum
+        local f0 = goals.stats.fruitKg or 0
+        local got = orchard.Pick()
+        game.log(string.format("SELFTEST česání: %s (%.0f kg, bedny %.0f + %.0f)", tostring(got > 0 and math.abs(got - total) < 0.01 and
+            orchard.fruit.apple + orchard.fruit.plum < 0.01 and math.abs(orchard.crate.apple + orchard.crate.plum - got) < 0.01 and
+            math.abs((goals.stats.fruitKg or 0) - f0 - got) < 0.01), got, orchard.crate.apple, orchard.crate.plum))
+        -- lis a kotel
+        local now = G.AbsHours()
+        local a0, p0 = orchard.crate.apple, orchard.crate.plum
+        local okJ = orchard.Start("juice", now)
+        local okM = orchard.Start("jam", now)
+        game.log(string.format("SELFTEST lis a kotel: %s (mošt %s l, povidla %s ks, bedny %.0f / %.0f kg)", tostring(okJ and okM and
+            orchard.vats.juice.n == 100 and orchard.vats.jam.n == 40 and math.abs(a0 - orchard.crate.apple - 160) < 0.01 and
+            math.abs(p0 - orchard.crate.plum - 100) < 0.01), tostring(orchard.vats.juice and orchard.vats.juice.n),
+            tostring(orchard.vats.jam and orchard.vats.jam.n), orchard.crate.apple, orchard.crate.plum))
+        G.noHud = false
+        orchard.open = true
+        timer.sleep(0.8); shot("184-mostarna-okno")
+        orchard.open = false
+        G.noHud = true
+        local early = orchard.Collect(now + 3)          -- mošt hotový, povidla ještě ne
+        local j0 = inventory.Count("jam")
+        local late = orchard.Collect(now + 7)
+        local leftJ = orchard.vats.juice and orchard.vats.juice.n or 0
+        local leftM = orchard.vats.jam and orchard.vats.jam.n or 0
+        game.log(string.format("SELFTEST vyzvednutí: %s (mošt %.0f l + %.0f v lisu, povidla %d + %d v kotli)", tostring(early > 0 and
+            j0 == 0 and late > 0 and inventory.Count("juice") + leftJ == 100 and inventory.Count("jam") + leftM == 40 and
+            (goals.stats.juiceL or 0) == inventory.Count("juice")), inventory.Count("juice"), leftJ, inventory.Count("jam"), leftM))
+        -- ovoce na stánek a výkup
+        local ap = orchard.TakeFruit("apple", 4)
+        local pl = orchard.TakeFruit("plum", 10)
+        local m0, rest = G.money, orchard.crate.apple
+        local pay = orchard.SellFruit("apple")
+        game.log(string.format("SELFTEST ovoce do inventáře a výkup: %s (jablek %d ks, švestek %d kg, výkup %.2f)", tostring(ap == 20 and
+            inventory.Count("apple") >= 20 and pl == 10 and orchard.crate.apple == 0 and math.abs(G.money - m0 - rest * orchard.KINDS.apple.sell) < 0.01),
+            ap, pl, pay))
+        -- přezrálé ovoce opadá
+        orchard.fruit.apple = 50
+        orchard.NewDay(nov)
+        local graceOk = orchard.fruit.apple == 50
+        orchard.NewDay(dec)
+        game.log(string.format("SELFTEST konec sezóny: %s (jablka %.0f)", tostring(graceOk and orchard.fruit.apple == 0), orchard.fruit.apple))
+        -- stánek s ovocem a moštem
+        for _, g in ipairs({ "apple", "plum", "juice", "jam" }) do dairy.Put(g) end
+        game.log(string.format("SELFTEST ovoce na pultu: %s (jablka %s, mošt %s, povidla %s)", tostring((dairy.stall.apple or 0) >= 20 and
+            (dairy.stall.juice or 0) > 0 and (dairy.stall.jam or 0) > 0 and (dairy.stall.plum or 0) == 10), tostring(dairy.stall.apple),
+            tostring(dairy.stall.juice), tostring(dairy.stall.jam)))
+        do
+            local S = dairy.STALL
+            local sy = world.Height(S.x, S.z)
+            lookFrom(S.x - 1.7, sy + 1.6, S.z + 0.4, S.x, sy + 0.9, S.z - 0.1)
+            timer.sleep(1.2); shot("185-stanek-ovoce")
+        end
+        -- výzvy
+        local t1 = orchard.TREES[1]
+        local tx1, tz1 = orchard.ToWorld(site, t1[1] + 1.5, t1[2])
+        local sx1, sz1 = orchard.ToWorld(site, orchard.SHED_DOOR[1], orchard.SHED_DOOR[2])
+        local ip1 = orchard.Interaction(tx1, tz1, false, G.AbsHours())
+        local ip2 = orchard.Interaction(sx1, sz1, false, G.AbsHours())
+        game.log(string.format("SELFTEST výzvy v sadu: %s (%s | %s)", tostring(ip1 ~= nil and ip1:find("sad") ~= nil and ip2 ~= nil and
+            ip2:find("Moštárna") ~= nil), tostring(ip1), tostring(ip2)))
+        -- uložení a načtení
+        orchard.fruit.plum = 33
+        orchard.crate.apple = 48
+        local okS = orchard.Start("juice", G.AbsHours())
+        local st = { a = orchard.crate.apple, p = orchard.crate.plum, fp = orchard.fruit.plum, j = orchard.vats.juice and orchard.vats.juice.n,
+                     picked = orchard.picked }
+        G.Save()
+        G.ToMenu()
+        timer.sleep(1.5)
+        G.StartGame(char)
+        G.noLook, G.freeCam = true, true
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(1.5)
+        game.log(string.format("SELFTEST sad po načtení: %s (bedny %.1f / %.1f, na stromech %.0f, lis %s, stromů %d)", tostring(
+            math.abs(orchard.crate.apple - st.a) < 0.01 and math.abs(orchard.crate.plum - st.p) < 0.01 and orchard.fruit.plum == st.fp and
+            okS and st.j == 30 and (orchard.vats.juice and orchard.vats.juice.n) == st.j and math.abs(orchard.picked - st.picked) < 0.01 and
+            #orchard.trees == #orchard.TREES), orchard.crate.apple, orchard.crate.plum, orchard.fruit.plum,
+            tostring(orchard.vats.juice and orchard.vats.juice.n), #orchard.trees))
         settings.set("lef.save.selftest", nil)
         game.log("SELFTEST hotovo")
         game.quit()
@@ -2127,7 +2346,7 @@ function on_start()
 end
 
 local function overlay()
-    return G.menuOpen or options.open or shop.open or bank.open or dealer.open or inventory.open or hud.mapOpen or npc.IsOpen() or town.IsOpen() or rail.IsOpen() or build.IsOpen() or story.IsOpen() or guide.IsOpen() or goals.IsOpen() or dairy.IsOpen()
+    return G.menuOpen or options.open or shop.open or bank.open or dealer.open or inventory.open or hud.mapOpen or npc.IsOpen() or town.IsOpen() or rail.IsOpen() or build.IsOpen() or story.IsOpen() or guide.IsOpen() or goals.IsOpen() or dairy.IsOpen() or orchard.IsOpen()
 end
 
 -- kombajn u výkupny (do 30 m od obchodu)
@@ -2269,6 +2488,7 @@ function on_update(dt)
             if guide.IsOpen() then guide.Close()
             elseif goals.IsOpen() then goals.Close()
             elseif dairy.IsOpen() then dairy.Close()
+            elseif orchard.IsOpen() then orchard.Close()
             elseif story.IsOpen() then story.Close()
             elseif build.placing then build.CancelPlace()
             elseif build.IsOpen() then build.Close()
@@ -2353,6 +2573,7 @@ function on_update(dt)
     if not coop.IsClient() then
         dairy.Update(G.AbsHours(), { rain = w.rain_now or w.rain or 0, season = seasons.Season(G.day) })
     end
+    orchard.Update()
     G.storyT = (G.storyT or 0) - dt
     if G.storyT <= 0 then G.storyT = 1.0; story.Update(G.StoryCtx()) end
     if not overlay() then guide.Update(dt, G.GuideCtx()) end
@@ -2383,7 +2604,7 @@ function G.GuideCtx()
     return { minSoil = minSoil, needs = needs, driving = vehicles.driving ~= nil, tod = G.tod or 12, day = G.day, money = G.money,
              roofLeaks = build.RoofLeaks(), raining = (w.rain or 0) > 0.2, chapter = story.chapter or 1, owned = owned,
              hay = farm.CarryKg() + farm.BarrowLoad(), milk = inventory.Count("milk") + inventory.Count("goat_milk"),
-             eggs = inventory.Count("egg") }
+             eggs = inventory.Count("egg"), fruit = orchard.fruit.apple + orchard.fruit.plum }
 end
 
 function G.StoryCtx()
@@ -2519,6 +2740,7 @@ function on_gui()
     build.Draw(G.day, rail, europe)
     build.DrawPlace()
     dairy.Draw(G.AbsHours())
+    orchard.Draw(G.AbsHours())
     if not overlay() and not vehicles.driving then
         local line = story.HudLine(G.StoryCtx())
         if line then

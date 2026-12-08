@@ -45,6 +45,8 @@ local TIPS = {
       text = "Půda na tvém poli je vyčerpaná a dává méně. Rozvez na ni hnůj z hnojiště za stodolou (rozmetadlo od prodejce strojů) a střídej plodiny." },
     { id = "stall", cond = function(c) return (c.milk or 0) + (c.eggs or 0) >= 10 end,
       text = "Mléko a vejce se dráž prodají ve stánku „Z farmy“ u příjezdové cesty [E]. Z mléka uděláš sýr a máslo v mléčnici – plán koupíš ve výkupně (Stavebniny)." },
+    { id = "fruit", cond = function(c) return (c.fruit or 0) >= 150 end,
+      text = "Ovoce v sadu dozrálo. Očesej ho [E] mezi stromy, než opadá – v moštárně z jablek vylisuješ mošt a ze švestek uvaříš povidla." },
     { id = "money", cond = function(c) return c.day >= 3 and c.money < 40 end,
       text = "Dochází peníze? Prodej seno nebo zeleninu, vezmi si zakázku u sousedů, nebo úvěr v bance." },
 }

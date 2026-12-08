@@ -26,13 +26,15 @@ M.recipeById = {}
 for _, r in ipairs(M.RECIPES) do M.recipeById[r.id] = r end
 
 M.STALL = { x = 6.5, z = 71, yaw = 270 }     -- u příjezdové cesty, pultem k cestě
-M.STALL_GOODS = { "egg", "milk", "goat_milk", "cheese", "goat_cheese", "butter", "curd" }
+M.STALL_GOODS = { "egg", "milk", "goat_milk", "cheese", "goat_cheese", "butter", "curd", "apple", "plum", "juice", "jam" }
 M.STALL_MODEL = { egg = "eggs", milk = "milk", goat_milk = "goat_milk", cheese = "cheese", goat_cheese = "goat_cheese",
-                  butter = "butter", curd = "curd" }
-M.STALL_MAX = { egg = 120, milk = 60, goat_milk = 30, cheese = 30, goat_cheese = 15, butter = 20, curd = 20 }
+                  butter = "butter", curd = "curd", apple = "apples", plum = "plums", juice = "juice", jam = "jam" }
+M.STALL_MAX = { egg = 120, milk = 60, goat_milk = 30, cheese = 30, goat_cheese = 15, butter = 20, curd = 20, apple = 200,
+                plum = 40, juice = 60, jam = 40 }
 M.MARKUP = 1.7            -- cena u stánku = výkup × 1,7
 -- průměrný prodej za hodinu (jednotky) za běžného dne
-M.DEMAND = { egg = 2.4, milk = 1.6, goat_milk = 0.5, cheese = 0.4, goat_cheese = 0.18, butter = 0.3, curd = 0.35 }
+M.DEMAND = { egg = 2.4, milk = 1.6, goat_milk = 0.5, cheese = 0.4, goat_cheese = 0.18, butter = 0.3, curd = 0.35, apple = 3.0,
+             plum = 0.6, juice = 0.9, jam = 0.35 }
 M.OPEN_H = { 7, 19 }
 
 function M.getMoney() return 0 end
@@ -253,14 +255,35 @@ end
 -- [E] pěšky: stánek a dveře mléčnice
 function M.Interaction(px, pz, client, now)
     if M.NearStall(px, pz) then
-        if client then return "Farmářský stánek (spravuje hostitel)", nil end
+        if client then
+            local any = false
+            for _, g in ipairs(M.STALL_GOODS) do if inventory.Count(g) > 0.001 then any = true end end
+            if not any then return "Farmářský stánek – nemáš u sebe nic na prodej (pokladničku spravuje hostitel)", nil end
+            return "[E] Vyložit své zboží na pult stánku (tržba jde do společné pokladny)", function()
+                local goods = {}
+                for _, g in ipairs(M.STALL_GOODS) do
+                    local n = inventory.Count(g)
+                    if g == "egg" then n = floor(n) end
+                    if n > 0.001 then inventory.Remove(g, n); goods[g] = n end
+                end
+                require("lef.coop").Act("stall", { goods = goods })
+            end
+        end
         return string.format("[E] Farmářský stánek – na pultu %s, v pokladničce %s", M.StallText(), items.Money(M.cash)),
             function() M.open = true; M.tab = "stall" end
     end
     if M.HasDairy() then
         local x, z = build().DoorPoint("dairy")
         if x and (px - x) ^ 2 + (pz - z) ^ 2 < 2.6 * 2.6 then
-            if client then return "Mléčnice (spravuje hostitel)", nil end
+            if client then
+                local milk, goat = inventory.Count("milk"), inventory.Count("goat_milk")
+                if milk + goat < 0.05 then return "Mléčnice – přines mléko, zpracuje ho hostitel", nil end
+                return string.format("[E] Odevzdat %.1f l mléka do mléčnice (zpracuje hostitel)", milk + goat), function()
+                    if milk > 0 then inventory.Remove("milk", milk) end
+                    if goat > 0 then inventory.Remove("goat_milk", goat) end
+                    require("lef.coop").Act("milk", { milk = milk, goat_milk = goat })
+                end
+            end
             local r = M.ReadyCount(now or 0)
             return r > 0 and string.format("[E] Mléčnice – hotové várky: %d", r) or "[E] Mléčnice – zpracování mléka",
                 function() M.open = true; M.tab = "dairy" end

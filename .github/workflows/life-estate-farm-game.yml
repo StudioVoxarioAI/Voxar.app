@@ -205,6 +205,17 @@ jobs:
           for k in "mléčnice postavena" "várky" "zrání a vyzvednutí" "vyloženo na pult" "prodej ve stánku" "poptávka" "pokladnička" "výzvy" "mléčnice po načtení"; do
             grep -q "SELFTEST $k: true" dairy.log || { echo "::error::Mléčnice: $k nesedí"; grep "SELFTEST" dairy.log; exit 1; }
           done
+      - name: Samotest (ovocný sad a moštárna)
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP"
+          VOXARIO_SELFTEST_ONLY=orchard VOXARIO_NO_AUDIO=1 timeout 1200 xvfb-run -a -s "-screen 0 1600x900x24" ./game/LifeEstateFarm --selftest "$GITHUB_WORKSPACE/selftest" 2>&1 | tee "$GITHUB_WORKSPACE/orchard.log"
+          cd "$GITHUB_WORKSPACE"
+          if grep -E "Script error|disabled after repeated errors" orchard.log; then echo "::error::Chyba skriptu"; exit 1; fi
+          grep -q "SELFTEST hotovo" orchard.log || { echo "::error::Samotest sadu nedoběhl"; exit 1; }
+          for k in "sad postaven" "zrání" "stromy s plody" "česání" "lis a kotel" "vyzvednutí" "ovoce do inventáře a výkup" "konec sezóny" "ovoce na pultu" "výzvy v sadu" "sad po načtení"; do
+            grep -q "SELFTEST $k: true" orchard.log || { echo "::error::Sad: $k nesedí"; grep "SELFTEST" orchard.log; exit 1; }
+          done
       - name: Samotest (hra s přítelem – dvě instance)
         run: |
           cd "$RUNNER_TEMP"
@@ -219,6 +230,21 @@ jobs:
           if grep -E "Script error|disabled after repeated errors" coop-host.log coop-client.log; then echo "::error::Chyba skriptu"; exit 1; fi
           grep -q "SELFTEST coop klient: hotovo" coop-client.log || { echo "::error::Klient kooperace nedoběhl"; exit 1; }
           grep -q "SELFTEST coop host: spoluhráč odešel" coop-host.log || { echo "::error::Hostitel kooperace nedoběhl"; exit 1; }
+          grep -q "SELFTEST coop klient: zboží předáno = true" coop-client.log || { echo "::error::Spoluhráč nepředal zboží"; exit 1; }
+          grep -q "SELFTEST coop host: zboží od spoluhráče: true" coop-host.log || { echo "::error::Hostitel nepřevzal zboží od spoluhráče"; exit 1; }
+      - name: Samotest (aktualizace – uložení z LEF 0.7.0 bez mazání světa)
+        run: |
+          mkdir -p "$RUNNER_TEMP/upg/.local/share/voxario-studio/GameSettings"
+          cp game/voxario/LifeEstateFarm/tests/saves/lef_0.7.0.json "$RUNNER_TEMP/upg/.local/share/voxario-studio/GameSettings/GameData.json"
+          cd "$RUNNER_TEMP"
+          HOME="$RUNNER_TEMP/upg" VOXARIO_SELFTEST_ONLY=upgrade VOXARIO_NO_AUDIO=1 timeout 900 xvfb-run -a -s "-screen 0 1280x720x24" ./game/LifeEstateFarm --selftest "$GITHUB_WORKSPACE/selftest" > "$GITHUB_WORKSPACE/upgrade.log" 2>&1 || true
+          cd "$GITHUB_WORKSPACE"
+          grep "SELFTEST" upgrade.log || true
+          if grep -E "Script error|disabled after repeated errors" upgrade.log; then echo "::error::Chyba skriptu"; exit 1; fi
+          grep -q "SELFTEST hotovo" upgrade.log || { echo "::error::Samotest aktualizace nedoběhl"; exit 1; }
+          for k in "staré uložení nalezeno" "starý den a peníze" "starý inventář" "oznámení o aktualizaci" "nové části ve výchozím stavu" "nový den po aktualizaci" "nový formát uložen" "po znovunačtení bez oznámení"; do
+            grep -q "SELFTEST $k: true" upgrade.log || { echo "::error::Aktualizace: $k nesedí"; grep "SELFTEST" upgrade.log; exit 1; }
+          done
 
   publish:
     name: Hra pro Windows + Connect

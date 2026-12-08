@@ -176,7 +176,8 @@ function M.Deserialize(d)
     for _, b in ipairs(type(d.bales) == "table" and d.bales or {}) do
         if tonumber(b[1]) and tonumber(b[2]) then M.bales[#M.bales + 1] = { x = b[1], z = b[2], yaw = tonumber(b[3]) or 0 } end
     end
-    M.stack = max(0, tonumber(d.stack) or 0)
+    -- uložení ze starší verze (před etapou 15) dostane stejný začátek jako nová hra: 4 balíky ve stohu
+    M.stack = max(0, tonumber(d.stack) or (d.made == nil and 4 * M.BALE_KG or 0))
     M.made = tonumber(d.made) or 0
 end
 
