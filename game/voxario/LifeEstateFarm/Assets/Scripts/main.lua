@@ -39,6 +39,7 @@ local rail = require("lef.rail")
 local europe = require("lef.europe")
 local build = require("lef.build")
 local story = require("lef.story")
+local guide = require("lef.guide")
 
 local G = { mode = "menu", money = 250, day = 1, char = nil, menuOpen = false, lastTod = nil, held = nil, heldId = nil }
 _G.lef = G
@@ -160,7 +161,7 @@ function G.Save()
     local e = env()
     settings.set(saveKey(), { v = 1, money = G.money, day = G.day, tod = e.time_of_day or 8, x = x, z = z, yaw = player.facing,
         fp = player.cam.fp, inv = inventory.Serialize(), needs = needs.Serialize(), farm = farm.Serialize(),
-        vehicles = vehicles.Serialize(), bank = bank.Serialize(), animals = animals.Serialize(), npc = npc.Serialize(), crops = crops.Serialize(), rail = rail.Serialize(), build = build.Serialize(), story = story.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
+        vehicles = vehicles.Serialize(), bank = bank.Serialize(), animals = animals.Serialize(), npc = npc.Serialize(), crops = crops.Serialize(), rail = rail.Serialize(), build = build.Serialize(), story = story.Serialize(), guide = guide.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
     if settings.save then settings.save() end
 end
 
@@ -204,6 +205,7 @@ function G.StartGame(char, snap)
         rail.Deserialize(snap.rail); rail.remote = true
         build.Deserialize(snap.build); build.remote = true
         story.Deserialize(nil); story.remote = true
+        guide.Deserialize(nil)
         _G.world.environment({ time_of_day = snap.tod or 8 })
         _G.world.weather({ snow_cover = tonumber(snap.snow) or 0, wetness = tonumber(snap.wet) or 0 })
         if type(snap.weather) == "table" then _G.world.weather(snap.weather) end
@@ -223,6 +225,7 @@ function G.StartGame(char, snap)
         rail.Deserialize(data.rail); rail.remote = false
         build.Deserialize(data.build); build.remote = false
         story.Deserialize(data.story); story.remote = false
+        guide.Deserialize(data.guide)
         _G.world.environment({ time_of_day = data.tod or 8 })
         _G.world.weather({ snow_cover = tonumber(data.snow) or 0 })
         if data.fp and not player.cam.fp then player.ToggleView() end
@@ -241,7 +244,8 @@ function G.StartGame(char, snap)
         rail.Deserialize(nil); rail.remote = false
         build.Deserialize(nil); build.remote = false
         story.NewGame(char); story.remote = false
-        if G.selftest or game.env("VOXARIO_SELFTEST_ONLY") then story.popup, story.queue = nil, nil end
+        guide.NewGame()
+        if G.selftest or game.env("VOXARIO_SELFTEST_ONLY") then story.popup, story.queue = nil, nil; guide.welcome = false end
         _G.world.environment({ time_of_day = 7.5 })
         if options.s.fp then player.ToggleView() end
         local city = creator.CityById(char.city)
@@ -277,6 +281,7 @@ function G.ToMenu()
     crops.Destroy()
     rail.Destroy(); rail.Close()
     build.Destroy(); build.Close(); story.open, story.popup = false, nil
+    guide.Close(); guide.tip = nil
     bank.open, dealer.open = false, false
     farm.ClearAll()
     player.Destroy()
@@ -768,6 +773,81 @@ local function Selftest()
         build.Deserialize(ser); build.Build()
         game.log(string.format("SELFTEST uložení staveb: %s", tostring(#build.sites == n and build.Condition() >= 0.999)))
         G.Save()
+        game.log("SELFTEST hotovo")
+        game.quit()
+        return
+    end
+    -- etapa 12: hratelnost – úvod, nápověda F1, tipy, uložení a načtení celé hry (VOXARIO_SELFTEST_ONLY=play)
+    if only == "play" then
+        settings.set("lef.save.selftest", nil)
+        local char = { id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" }
+        G.StartGame(char)
+        G.noLook, G.freeCam = true, true
+        _G.world.environment({ time_of_day = 9.0 })
+        _G.world.weather({ rain = 0, clouds = 0.3, snow = 0, wetness = 0 })
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(4.0)
+        local fh = world.buildings.farmhouse
+        do
+            local x, z = world.ToWorld("farmhouse", -3, 19)
+            local ax, az = world.ToWorld("farmhouse", -1, 0)
+            lookFrom(x, fh.y + 3.2, z, ax, fh.y + 3.0, az)
+        end
+        guide.welcome = true; timer.sleep(1.0); shot("131-uvod")
+        guide.Close(); guide.Toggle(); timer.sleep(0.8); shot("132-ovladani")
+        game.log("SELFTEST nápověda F1 otevřená: " .. tostring(guide.helpOpen))
+        guide.Close()
+        -- tip při hladu (jednou)
+        needs.hunger = 30
+        guide.checkT = 0
+        guide.Update(0.1, G.GuideCtx())
+        timer.sleep(0.8); shot("133-tip-hlad")
+        game.log("SELFTEST tip hlad: " .. tostring(guide.seen.hunger and guide.tip ~= nil))
+        local again = guide.tip
+        guide.tip = nil; guide.checkT = 0
+        guide.Update(0.1, G.GuideCtx())
+        game.log("SELFTEST tip se neopakuje: " .. tostring(guide.tip == nil or guide.tip ~= again))
+        -- změny stavu, uložení, návrat do menu a opětovné načtení
+        G.money = 4321
+        G.day = 7
+        build.BuyMaterial("tasky", 3)
+        inventory.Add("bread", 3)
+        needs.hunger, needs.thirst = 55, 66
+        story.chapter = 2
+        local px, _, pz = player.Pos()
+        local before = { money = G.money, day = G.day, tasky = build.stock.tasky, bread = inventory.Count("bread"),
+                         hunger = needs.hunger, thirst = needs.thirst, chapter = story.chapter, cond = build.Condition(),
+                         x = px, z = pz, parcels = 0, seen = guide.seen.hunger }
+        for _, p in ipairs(crops.parcels) do if p.owned then before.parcels = before.parcels + 1 end end
+        G.Save()
+        G.ToMenu()
+        timer.sleep(1.5)
+        G.StartGame(char)
+        G.noLook, G.freeCam = true, true
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(2.0)
+        local ax, _, az = player.Pos()
+        local after = { money = G.money, day = G.day, tasky = build.stock.tasky, bread = inventory.Count("bread"),
+                        hunger = needs.hunger, thirst = needs.thirst, chapter = story.chapter, cond = build.Condition(),
+                        x = ax, z = az, parcels = 0, seen = guide.seen.hunger }
+        for _, p in ipairs(crops.parcels) do if p.owned then after.parcels = after.parcels + 1 end end
+        local bad = {}
+        for k, v in pairs(before) do
+            local w = after[k]
+            local same = type(v) == "number" and type(w) == "number" and math.abs(v - w) < 0.6 or v == w
+            if not same then bad[#bad + 1] = string.format("%s %s -> %s", k, tostring(v), tostring(w)) end
+        end
+        table.sort(bad)
+        game.log("SELFTEST uložení a načtení: " .. tostring(#bad == 0) .. (#bad > 0 and (" (" .. table.concat(bad, "; ") .. ")") or ""))
+        game.log("SELFTEST úvod po načtení skrytý: " .. tostring(not guide.welcome))
+        G.noHud = false
+        do
+            local x, z = world.ToWorld("farmhouse", -3, 19)
+            local tx, tz = world.ToWorld("farmhouse", -1, 0)
+            lookFrom(x, fh.y + 3.2, z, tx, fh.y + 3.0, tz)
+        end
+        timer.sleep(1.5); shot("134-po-nacteni")
+        settings.set("lef.save.selftest", nil)
         game.log("SELFTEST hotovo")
         game.quit()
         return
@@ -1561,7 +1641,7 @@ function on_start()
 end
 
 local function overlay()
-    return G.menuOpen or options.open or shop.open or bank.open or dealer.open or inventory.open or hud.mapOpen or npc.IsOpen() or town.IsOpen() or rail.IsOpen() or build.IsOpen() or story.IsOpen()
+    return G.menuOpen or options.open or shop.open or bank.open or dealer.open or inventory.open or hud.mapOpen or npc.IsOpen() or town.IsOpen() or rail.IsOpen() or build.IsOpen() or story.IsOpen() or guide.IsOpen()
 end
 
 -- kombajn u výkupny (do 30 m od obchodu)
@@ -1673,8 +1753,11 @@ function on_update(dt)
     local typing = ui.wants_keyboard() or coop.ChatOpen()
     coop.HandleKeys(typing)
     if not typing then
+        if input.pressed("F1") and not G.menuOpen then guide.Toggle() end
+        if guide.welcome and input.pressed("Enter") then guide.welcome = false end
         if input.pressed("Escape") then
-            if story.IsOpen() then story.Close()
+            if guide.IsOpen() then guide.Close()
+            elseif story.IsOpen() then story.Close()
             elseif build.placing then build.CancelPlace()
             elseif build.IsOpen() then build.Close()
             elseif npc.IsOpen() then npc.Close()
@@ -1754,6 +1837,16 @@ function on_update(dt)
     rail.Update(dt, tod)
     G.storyT = (G.storyT or 0) - dt
     if G.storyT <= 0 then G.storyT = 1.0; story.Update(G.StoryCtx()) end
+    if not overlay() then guide.Update(dt, G.GuideCtx()) end
+end
+
+function G.GuideCtx()
+    local w = G.weather or {}
+    local owned = 0
+    for _, p in ipairs(crops.parcels or {}) do if p.owned then owned = owned + 1 end end
+    return { needs = needs, driving = vehicles.driving ~= nil, tod = G.tod or 12, day = G.day, money = G.money,
+             roofLeaks = build.RoofLeaks(), raining = (w.rain or 0) > 0.2, chapter = story.chapter or 1, owned = owned,
+             hay = farm.CarryKg() + farm.BarrowLoad() }
 end
 
 function G.StoryCtx()
@@ -1764,7 +1857,7 @@ end
 local function pauseMenu()
     local sw, sh = ui.screen()
     ui.fade(0.55, "#000000")
-    local w, h = 460, 538
+    local w, h = 460, 606
     local x, y = sw / 2 - w / 2, sh / 2 - h / 2
     ui.rect(x, y, w, h, "#0f1411f4", 12)
     ui.font("h1"); ui.text(sw / 2, y + 24, "Pauza", { align = "center", size = 38, color = "#e9c46a" }); ui.pop_font()
@@ -1775,6 +1868,7 @@ local function pauseMenu()
         return r
     end
     if b("Pokračovat") then G.menuOpen = false end
+    if b("Ovládání (F1)") then G.menuOpen = false; guide.helpOpen = true end
     if b("Uložit hru") then G.Save(); log("Hra uložena.", "#e9c46a"); G.menuOpen = false end
     if b("Nastavení") then options.open = true end
     if not coop.Active() then
@@ -1883,6 +1977,8 @@ function on_gui()
         end
     end
     story.Draw(G.StoryCtx())
+    if not overlay() then guide.DrawTip() end
+    guide.Draw(G.char and G.char.name)
     bank.Draw()
     dealer.Draw()
     coop.DrawLabels()
