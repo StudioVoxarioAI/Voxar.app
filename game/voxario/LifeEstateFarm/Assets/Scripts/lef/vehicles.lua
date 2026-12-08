@@ -562,8 +562,8 @@ function M.Step(v, dt, inp, wet)
         local bx, bz = fwd(imp.yaw)
         local rx, ry, rz = imp.x - bx * (imp.k.length / 2 - 0.2), imp.y + 1.6, imp.z - bz * (imp.k.length / 2 - 0.2)
         if on and not imp.dust and _G.world.particles then
-            imp.dust = _G.world.particles(rx, ry, rz, { preset = "dust", mode = "smoke", rate = 70, life = 1.4, speed = 5.5,
-                dir = { x = -bx, y = 0.35, z = -bz }, spread = 0.9, gravity = 4.0, drag = 0.6, size = { 0.18, 0.6 },
+            imp.dust = _G.world.particles(rx, ry, rz, { preset = "dust", mode = "smoke", rate = 140, life = 1.6, speed = 6.0,
+                dir = { -bx, 0.45, -bz }, spread = 0.8, gravity = 3.5, drag = 0.5, size = { 0.35, 1.2 },
                 color = { 0.24, 0.17, 0.1 }, color_end = { 0.33, 0.27, 0.18 }, opacity = 0.85, distance = 220 })
         elseif not on and imp.dust then
             entity.destroy(imp.dust); imp.dust = nil
