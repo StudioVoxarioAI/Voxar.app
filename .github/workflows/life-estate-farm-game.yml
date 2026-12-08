@@ -40,6 +40,101 @@ env:
   ENGINE_TAG: ${{ inputs.engine_tag || 'v1.43.0' }}
 
 jobs:
+  check:
+    name: Kontrola hry
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: game/voxario/LifeEstateFarm
+      - name: Verze
+        id: ver
+        run: |
+          v="${{ inputs.version }}"
+          [ -n "$v" ] || v="0.1.0-dev.${{ github.run_number }}"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Stáhnout Voxario Studio (Linux)
+        env:
+          GH_TOKEN: ${{ secrets.VOXARIO_ENGINE_TOKEN }}
+        run: |
+          gh release download "$ENGINE_TAG" --repo "$ENGINE_REPO" --pattern "voxario-studio-${ENGINE_TAG#v}-linux-x86_64.tar.gz" -D "$RUNNER_TEMP/engine"
+          tar -xzf "$RUNNER_TEMP"/engine/*.tar.gz -C "$RUNNER_TEMP/engine"
+      - name: Kontrola hry (engine ≥ 1.34, učící se kontrola skriptů a souborů)
+        run: |
+          editor="$(find "$RUNNER_TEMP/engine" -maxdepth 6 -type f -name VoxarioEditor | head -n 1)"
+          if [ -z "$editor" ]; then echo "VoxarioEditor v balíčku enginu není – kontrola přeskočena"; exit 0; fi
+          set +e
+          "$editor" --check-game "$PROJECT" --prompt "$GITHUB_WORKSPACE/claude-prompt.md"
+          code=$?
+          set -e
+          if [ "$code" != "0" ]; then
+            echo "::error::Kontrola hry našla chyby – zadání pro Clauda:"
+            cat "$GITHUB_WORKSPACE/claude-prompt.md"
+            exit 1
+          fi
+
+  # Samotesty běží souběžně, každý na vlastním stroji (dřív za sebou ~2 h, teď ≈ nejdelší test).
+  # Seznam je seřazený od nejdelšího, aby se dlouhé testy rozběhly první. Kontroly výsledků jsou v tools/ci-selftest.sh.
+  selftest:
+    name: Samotest (${{ matrix.test }})
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [game, fields, farmyard, build, animals, town, straw, coop, soil, village, rail, orchard, dairy, play, upgrade, chronicle]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: game/voxario/LifeEstateFarm
+      - name: Stáhnout Voxario Studio (Linux)
+        env:
+          GH_TOKEN: ${{ secrets.VOXARIO_ENGINE_TOKEN }}
+        run: |
+          gh release download "$ENGINE_TAG" --repo "$ENGINE_REPO" --pattern "voxario-studio-${ENGINE_TAG#v}-linux-x86_64.tar.gz" -D "$RUNNER_TEMP/engine"
+          tar -xzf "$RUNNER_TEMP"/engine/*.tar.gz -C "$RUNNER_TEMP/engine"
+      - name: Závislosti
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 xvfb libxrandr2 libxinerama1 libxcursor1 libxi6 libxkbcommon0
+      - name: Složit hru (Linux)
+        run: $PROJECT/tools/package-game.sh "$RUNNER_TEMP/engine" "$RUNNER_TEMP/game" "${{ needs.check.outputs.version }}"
+      - name: Samotest ${{ matrix.test }}
+        run: bash $PROJECT/tools/ci-selftest.sh "${{ matrix.test }}" "$RUNNER_TEMP/game" "$GITHUB_WORKSPACE/selftest" "$GITHUB_WORKSPACE/logs"
+      - name: Logy a záběry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-${{ matrix.test }}
+          path: |
+            selftest/*.png
+            logs/*.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+  publish:
+        description: 'Nahrát hru pro Connect (unity/latest-life-estate-farm.json)'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: life-estate-farm-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+env:
+  ENGINE_REPO: StudioVoxarioAI/Voxario-Studio-Engine
+  PROJECT: game/voxario/LifeEstateFarm
+  ENGINE_TAG: ${{ inputs.engine_tag || 'v1.43.0' }}
+
+jobs:
   selftest:
     name: Samotest (Linux, software Vulkan)
     runs-on: ubuntu-24.04
@@ -248,12 +343,16 @@ jobs:
 
   publish:
     name: Hra pro Windows + Connect
-    needs: selftest
+    needs: [check, selftest]
     if: github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            game/voxario/LifeEstateFarm
+            game/unity
       - name: Stáhnout Voxario Studio (Windows)
         env:
           GH_TOKEN: ${{ secrets.VOXARIO_ENGINE_TOKEN }}
@@ -262,7 +361,7 @@ jobs:
           unzip -q "$RUNNER_TEMP"/engine/*.zip -d "$RUNNER_TEMP/engine"
       - name: Složit hru (Windows) a manifest
         run: |
-          v="${{ needs.selftest.outputs.version }}"
+          v="${{ needs.check.outputs.version }}"
           $PROJECT/tools/package-game.sh "$RUNNER_TEMP/engine" "$RUNNER_TEMP/LifeEstateFarm" "$v"
           test -f "$RUNNER_TEMP/LifeEstateFarm/LifeEstateFarm.exe"
           node game/unity/make-manifest.cjs "$RUNNER_TEMP/LifeEstateFarm" "$RUNNER_TEMP/updates" "$v" latest-life-estate-farm.json life-estate-farm/
@@ -289,4 +388,4 @@ jobs:
           cd "$RUNNER_TEMP/updates"
           find . -type f ! -name latest-life-estate-farm.json | sed 's|^\./||' | while read -r f; do upload "$f" || exit 1; done
           upload latest-life-estate-farm.json application/json
-          echo "Life Estate Farm ${{ needs.selftest.outputs.version }}"
+          echo "Life Estate Farm ${{ needs.check.outputs.version }}"
