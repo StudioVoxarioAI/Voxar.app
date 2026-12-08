@@ -22,6 +22,7 @@ PEOPLE = os.path.join(HERE, '..', 'Assets', 'Models', 'people')
 TOOLS = os.path.join(HERE, '..', 'Assets', 'Models', 'tools')
 MODELS = ['man_work', 'man_casual', 'woman_work', 'woman_casual']
 FIX_VERSION = 1
+FINGER_VERSION = 1
 
 # úchop nářadí v pravé ruce: natočení nástroje vůči kosti handslot.r (stupně, pořadí jako engine: Rz*Ry*Rx)
 # a bod úchopu na nástroji (souřadnice modelu nástroje). Stejné hodnoty používá main.lua (G.GRIP).
@@ -305,6 +306,206 @@ def fix_weights(rig, P, I, J, W):
     return top, Wn, int(mask.sum())
 
 
+def rerig_fingers(g, rig, P, I, J, W, debug=None):
+    """Automatický rig má kosti prstů zhruba 3x kratší než prsty sítě a celou ruku přivázanou jen ke kosti ruky,
+    takže prsty nejdou ohnout. Prsty se najdou na síti (průmět hřbetu ruky: v každém řádku úseky siluety,
+    sledované od konečků k dlani, dokud se nespojí), klouby 01/02/03 se přesunou na osu skutečného prstu
+    (upraví se posun uzlu a inverzní matice vazby) a vrcholy prstů dostanou váhy článků s plynulým přechodem."""
+    from PIL import Image, ImageDraw
+    j = g.j; WP = rig.WP; n = rig.n
+    jn = {j['nodes'][jj]['name']: k for k, jj in enumerate(rig.joints)}
+    nj = len(rig.joints)
+    D = np.zeros((len(P), nj)); np.add.at(D, (np.repeat(np.arange(len(P)), 4), J.ravel()), W.ravel())
+    sk = j['skins'][0]; IBa = sk['inverseBindMatrices']; IB = g.acc(IBa).reshape(-1, 4, 4).copy()
+    newpos = {}; stats = []
+    for s in 'lr':
+        hk = jn['hand_' + s]; h = WP[n('hand_' + s)]
+        cand = np.where((D[:, hk] > 0.3) & (np.linalg.norm(P - h, axis=1) < 0.3))[0]
+        V = P[cand]
+        fax = WP[n('middle_01_' + s)] - h; fax /= np.linalg.norm(fax)
+        lat = WP[n('pinky_01_' + s)] - WP[n('index_01_' + s)]; lat -= fax * (lat @ fax); lat /= np.linalg.norm(lat)
+        nrm = np.cross(fax, lat)
+        A = (V - h) @ fax; Lt = (V - h) @ lat
+        loc = {v: i for i, v in enumerate(cand)}
+        tri = np.array([[loc[v] for v in t] for t in I if t[0] in loc and t[1] in loc and t[2] in loc])
+
+        def find_tracks(U, res, use):
+            """úseky siluety v řádcích (osa prstů) sledované od konečků k dlani; use = maska vrcholů k vykreslení"""
+            a_lo = A.min(); u_lo = U.min() - 0.002
+            Wd = int((U.max() - u_lo) / res) + 6; Hd = int((A.max() - a_lo) / res) + 6
+            img = Image.new('L', (Wd, Hd), 0); dr = ImageDraw.Draw(img)
+            for t in tri:
+                if use[t].all(): dr.polygon([((U[v] - u_lo) / res, (A[v] - a_lo) / res) for v in t], fill=255)
+            M = np.asarray(img) > 0
+            tracks = []
+            for row in range(Hd - 1, -1, -1):
+                xs = np.where(np.diff(np.r_[0, M[row].astype(int), 0]) != 0)[0].reshape(-1, 2)
+                runs = [(a_, b_ - 1) for a_, b_ in xs if b_ - a_ >= 2]
+                hit = {}
+                for ri, (x0, x1) in enumerate(runs):
+                    hit[ri] = [ti for ti, tr in enumerate(tracks) if tr['alive'] and row + 1 in tr['rows']
+                               and not (x1 < tr['rows'][row + 1][0] - 1 or x0 > tr['rows'][row + 1][1] + 1)]
+                for ri, ov in hit.items():
+                    if len(ov) == 0: tracks.append({'rows': {row: runs[ri]}, 'alive': True, 'palm': False})
+                    elif len(ov) == 1 and sum(1 for o in hit.values() if ov[0] in o) == 1:
+                        tr = tracks[ov[0]]; x0, x1 = runs[ri]; px0, px1 = tr['rows'][row + 1]
+                        ws = sorted(b_ - a_ + 1 for a_, b_ in tr['rows'].values()); wm = ws[len(ws) // 2]
+                        if not tr['palm'] and len(tr['rows']) >= 6 and (x1 - x0 + 1) > 1.6 * wm:
+                            # přilepil se sousední prst: stará stopa drží svou šířku, zbytek je nový prst
+                            if x1 - px1 > px0 - x0:
+                                tr['rows'][row] = (x0, px1); tracks.append({'rows': {row: (px1 + 1, x1)}, 'alive': True, 'palm': False})
+                            else:
+                                tr['rows'][row] = (px0, x1); tracks.append({'rows': {row: (x0, px0 - 1)}, 'alive': True, 'palm': False})
+                        else: tr['rows'][row] = runs[ri]
+                    elif (len(ov) == 2 and not any(tracks[t]['palm'] for t in ov)
+                          and all(sum(1 for o in hit.values() if t in o) == 1 for t in ov)
+                          and runs[ri][1] - runs[ri][0] <= 1.35 * sum(tracks[t]['rows'][row + 1][1] - tracks[t]['rows'][row + 1][0] + 1 for t in ov)):
+                        # dva prsty se jen dotýkají: úsek se rozdělí mezi ně
+                        a_t, b_t = sorted(ov, key=lambda t: tracks[t]['rows'][row + 1][0])
+                        sp = (tracks[a_t]['rows'][row + 1][1] + tracks[b_t]['rows'][row + 1][0]) / 2
+                        tracks[a_t]['rows'][row] = (runs[ri][0], int(sp)); tracks[b_t]['rows'][row] = (int(sp) + 1, runs[ri][1])
+                    else:
+                        for ti in ov: tracks[ti]['alive'] = False
+                        tracks.append({'rows': {row: runs[ri]}, 'alive': True, 'palm': True})
+                for tr in tracks:
+                    if tr['alive'] and row not in tr['rows']: tr['alive'] = False
+            tracks = [tr for tr in tracks if not tr['palm'] and len(tr['rows']) * res > 0.012]
+            tracks.sort(key=lambda tr: -len(tr['rows']))
+            rowv = np.clip(((A - a_lo) / res).astype(int), 0, Hd - 1); colv = (U - u_lo) / res
+            find_tracks.last = (M, a_lo, u_lo, rowv, colv)
+            for tr in tracks:
+                tr['rowv'], tr['colv'] = rowv, colv
+                rr = sorted(tr['rows']); tr['tipA'] = a_lo + rr[-1] * res
+                x0, x1 = tr['rows'][rr[len(rr) // 2]]; tr['u'] = u_lo + (x0 + x1) / 2 * res
+            return tracks
+
+        th = WP[n('thumb_03_' + s)]
+        allv = np.ones(len(cand), bool)
+        fingers = thumb = None
+        for res in (0.0005, 0.0003, 0.0002):
+            tracks = find_tracks(Lt, res, allv)[:5]
+            if len(tracks) == 5:
+                ti = int(np.argmin([abs(tr['u'] - (th - h) @ lat) + abs(tr['tipA'] - (th - h) @ fax) for tr in tracks]))
+                thumb = tracks.pop(ti)
+            elif len(tracks) == 4:
+                srt = sorted(tracks, key=lambda tr: tr['u']); med = np.median([tr['tipA'] for tr in srt[1:]])
+                if srt[0]['tipA'] < med - 0.35 * (med - (WP[n('middle_01_' + s)] - h) @ fax):
+                    thumb = srt[0]; tracks = srt[1:]
+            if os.environ.get('LEF_DEBUG'): print('   ', s, res, len(tracks), [round(len(tr['rows']) * res, 3) for tr in tracks], [round(tr['tipA'], 3) for tr in tracks])
+            if len(tracks) == 4: fingers = sorted(tracks, key=lambda tr: tr['u']); break
+            thumb = None
+        if fingers is None:
+            # prsty k sobě přitisknuté po celé délce: pás prstů (bez palce) se v každém řádku dělí na 4 stejné díly
+            res = 0.0005
+            tracks = find_tracks(Lt, res, allv)[:5]
+            M, a_lo, u_lo, rowv, colv = find_tracks.last
+            thumb = min(tracks, key=lambda tr: abs(tr['u'] - (th - h) @ lat) + abs(tr['tipA'] - (th - h) @ fax)) if tracks else None
+            if thumb is not None and not (thumb['tipA'] < max(tr['tipA'] for tr in tracks) - 0.03): thumb = None
+            a_mcp = (WP[n('middle_01_' + s)] - h) @ fax; a_tip = A.max()
+            web = int((a_mcp + 0.45 * (a_tip - a_mcp) - a_lo) / res)
+            fingers = [{'rows': {}, 'rowv': rowv, 'colv': colv} for _ in range(4)]
+            tside = (thumb['u'] - u_lo) / res if thumb else None
+            for row in range(web, M.shape[0]):
+                xs = np.where(M[row])[0]
+                if thumb and row in thumb['rows']:
+                    t0, t1 = thumb['rows'][row]; xs = xs[(xs < t0 - 1) | (xs > t1 + 1)]
+                if len(xs) < 8: continue
+                x0, x1 = xs.min(), xs.max(); wq = (x1 - x0 + 1) / 4
+                for k in range(4): fingers[k]['rows'][row] = (int(x0 + k * wq), int(x0 + (k + 1) * wq) - 1)
+            fingers = [f for f in fingers if f['rows']]
+            if len(fingers) != 4 or len(fingers[0]['rows']) * res < 0.02:
+                print('  prsty %s: nenalezeny, přeskakuji' % s); continue
+            # pořadí ukazováček -> malíček (lat míří od ukazováčku k malíčku)
+            print('  prsty %s: přitisknuté, dělení na 4 díly' % s)
+        lab = np.full(len(cand), -1); uu = np.zeros(len(cand))
+
+        def members(tr):
+            rowv, colv = tr['rowv'], tr['colv']
+            return np.array([(rv in tr['rows'] and tr['rows'][rv][0] - 1.5 <= c <= tr['rows'][rv][1] + 1.5) for rv, c in zip(rowv, colv)])
+
+        def chain(f, tr):
+            fi = np.where(members(tr) & (lab < 0))[0]
+            if len(fi) < 20: return False
+            Vf = V[fi]; c0 = Vf.mean(0); _, _, vt = np.linalg.svd(Vf - c0); ax = vt[0]
+            if f == 'thumb':
+                far = Vf[np.argmax(np.linalg.norm(Vf - WP[n('thumb_01_' + s)], axis=1))]
+                if (far - c0) @ ax < 0: ax = -ax
+            elif ax @ fax < 0: ax = -ax
+            tpar = (Vf - c0) @ ax; t_tip = tpar.max(); t_web = tpar.min(); Lv = t_tip - t_web
+            if f == 'thumb':
+                base = c0 + ax * t_web
+                knots = [WP[n('thumb_01_' + s)], base + ax * 0.05 * Lv, base + ax * 0.5 * Lv]
+                tparam = lambda X: ((X - c0) @ ax - t_web) / Lv
+                u_of = lambda t: np.where(t < 0.05, 0.6 + t * 4, np.where(t < 0.5, 1 + (t - 0.05) / 0.45, 2 + (t - 0.5) / 0.5))
+            else:
+                Lt_ = Lv * 1.3; t1 = t_web - 0.3 * Lv
+                knots = [c0 + ax * t1, c0 + ax * (t1 + 0.43 * Lt_), c0 + ax * (t1 + 0.73 * Lt_)]
+                tparam = lambda X: ((X - c0) @ ax - t1) / Lt_
+                u_of = lambda t: np.where(t < 0.43, t / 0.43, np.where(t < 0.73, 1 + (t - 0.43) / 0.30, 2 + (t - 0.73) / 0.27))
+            for k in range(3): newpos['%s_0%d_%s' % (f, k + 1, s)] = knots[k]
+            code = FINGERS.index(f) if f != 'thumb' else 4
+            lab[fi] = code; uu[fi] = u_of(tparam(Vf))
+            if f != 'thumb':
+                # dlaň u kořene prstu: plynulý přechod ruka -> článek 01
+                rowv, colv = tr['rowv'], tr['colv']; web = sorted(tr['rows'])[0]
+                x0, x1 = tr['rows'][web]; pad = (x1 - x0) * 0.25
+                near = np.where((lab < 0) & (colv >= x0 - pad) & (colv <= x1 + pad) & (rowv < web) & (tparam(V) > -0.12))[0]
+                lab[near] = code; uu[near] = np.minimum(u_of(tparam(V[near])), 0.0)
+            stats.append('%s_%s %d' % (f, s, len(fi)))
+            return True
+
+        for f, tr in zip(FINGERS, fingers): chain(f, tr)
+        if thumb is not None: chain('thumb', thumb)
+        else:
+            # palec leží v průmětu hřbetu přes dlaň: boční průmět (osa dlaně), bez vrcholů prstů
+            for res in (0.0005, 0.0003):
+                tr_ = [tr for tr in find_tracks((V - h) @ nrm, res, lab < 0)[:4]]
+                if tr_:
+                    best = min(tr_, key=lambda tr: np.linalg.norm(V[members(tr)].mean(0) - th) if members(tr).any() else 9)
+                    if members(best).any() and np.linalg.norm(V[members(best)].mean(0) - th) < 0.06 and chain('thumb', best): break
+        for i in np.where(lab >= 0)[0]:
+            f = (FINGERS + ('thumb',))[lab[i]]; u = uu[i]
+            bones = [hk] + [jn['%s_0%d_%s' % (f, k, s)] for k in (1, 2, 3)]
+            w = np.zeros(4)      # ruka, 01, 02, 03; prolnutí kolem kloubů
+            if u < -0.3: w[0] = 1
+            elif u < 0.1: fr = (u + 0.3) / 0.4; w[0], w[1] = 1 - fr, fr
+            elif u < 0.85: w[1] = 1
+            elif u < 1.15: fr = (u - 0.85) / 0.3; w[1], w[2] = 1 - fr, fr
+            elif u < 1.85: w[2] = 1
+            elif u < 2.15: fr = (u - 1.85) / 0.3; w[2], w[3] = 1 - fr, fr
+            else: w[3] = 1
+            v = cand[i]; hw = D[v, hk]; D[v, hk] = 0
+            for b, ww in zip(bones, w): D[v, b] += hw * ww
+        if debug is not None: debug[s] = (cand, lab, uu, fax, lat)
+    # vyhlazení vah ruky a prstů na svařené síti (bez ostrých skoků mezi články -> žádné trčící trojúhelníky)
+    import scipy.sparse as sps
+    hk_all = [k for nm, k in jn.items() if nm.split('_')[0] in ('hand',) + FINGERS + ('thumb',)]
+    kq = np.round(P * 1e4).astype(np.int64); _, inv = np.unique(kq, axis=0, return_inverse=True); inv = inv.ravel()
+    nw = inv.max() + 1; T = inv[I]
+    r_ = np.concatenate([T[:, 0], T[:, 1], T[:, 2], T[:, 1], T[:, 2], T[:, 0]]); c_ = np.concatenate([T[:, 1], T[:, 2], T[:, 0], T[:, 0], T[:, 1], T[:, 2]])
+    Aj = sps.csr_matrix((np.ones(len(r_)), (r_, c_)), shape=(nw, nw)); Aj.data[:] = 1
+    Sm = sps.diags(1 / np.maximum(np.asarray(Aj.sum(1)).ravel(), 1)) @ Aj
+    cnt = np.bincount(inv, minlength=nw)
+    Dw = np.zeros((nw, nj)); np.add.at(Dw, inv, D); Dw /= cnt[:, None]
+    fk = [k for k in hk_all if not j['nodes'][rig.joints[k]]['name'].startswith('hand')]
+    mask = (Dw[:, hk_all].sum(1) > 0.98) & (Dw[:, fk].sum(1) > 0)
+    mask = mask | (((Aj @ mask.astype(float)) > 0) & (Dw[:, hk_all].sum(1) > 0.98))
+    for _ in range(3):
+        Dn = Sm @ Dw; Dw[mask] = 0.5 * Dw[mask] + 0.5 * Dn[mask]
+    D = Dw[inv]
+    # posunout klouby (klidové rotace jsou nulové: lokální posun = rozdíl poloh)
+    for nm in sorted(newpos, key=lambda nm: int(nm.split('_')[1])):
+        i = n(nm); par = rig.par[i]
+        ppos = newpos.get(j['nodes'][par]['name'], WP[par])
+        j['nodes'][i]['translation'] = [float(x) for x in (newpos[nm] - ppos)]
+        k = rig.joints.index(i)
+        G = np.linalg.inv(IB[k].T); G[:3, 3] = newpos[nm]; IB[k] = np.linalg.inv(G).T
+    g.write_acc(IBa, IB.reshape(-1, 16))
+    top = np.argsort(-D, 1)[:, :4]
+    Wn = np.take_along_axis(D, top, 1); Wn /= Wn.sum(1, keepdims=True)
+    return top, Wn, ', '.join(stats)
+
+
 # ------------------------------------------------------------------ pohyby
 X, Y, Z = np.array([1.0, 0, 0]), np.array([0, 1.0, 0]), np.array([0, 0, 1.0])
 FINGERS = ('index', 'middle', 'ring', 'pinky')
@@ -341,6 +542,11 @@ class Poser:
         self.heel = {s: np.array([WP[n('foot_' + s)][0], 0.0, WP[n('foot_' + s)][2] - 0.04]) for s in 'lr'}
         self.toe = {s: WP[n('ball_' + s)] + np.array([0, -0.015, 0.07]) for s in 'lr'}
         self.ground0 = min(min(self.heel[s][1], self.toe[s][1]) for s in 'lr')
+        # klidová póza má nohy rozkročené (chodidla ~40 cm od sebe): úhel odklonu stehna od svislice
+        self.splay = {}
+        for s in 'lr':
+            d = WP[n('foot_' + s)] - WP[n('thigh_' + s)]
+            self.splay[s] = math.degrees(math.atan2(abs(d[0]), -d[1]))
 
     def arms_down(self, own, s, extra_abd=0.0, flex=0.0, elbow=10.0, twist=0.0):
         """paže dolů k tělu: odklon od těla extra_abd, předpažení flex, ohnutí lokte elbow (stupně)"""
@@ -370,10 +576,12 @@ class Poser:
                 own['%s_0%d_%s' % (f, k, s)] = qaxis(a, ang)
 
     def legs(self, own, s, hip, knee, ankle, abd=0.0):
+        """abd = odklon nohy od svislice (stupně, kladně ven; záporně pod tělo); chodidlo zůstává rovně"""
         sgn = 1 if s == 'l' else -1
-        own['thigh_' + s] = qmul(qaxis(Z, sgn * abd), qaxis(X, -hip))
+        a = sgn * (abd - self.splay[s])
+        own['thigh_' + s] = qmul(qaxis(Z, a), qaxis(X, -hip))
         own['calf_' + s] = qaxis(X, knee)
-        own['foot_' + s] = qaxis(X, -ankle)
+        own['foot_' + s] = qmul(qaxis(Z, -a), qaxis(X, -ankle))
 
     def ground(self, D, P):
         """posun pánve dolů/nahoru tak, aby nejnižší bod chodidla byl na zemi"""
@@ -406,6 +614,18 @@ class Clips:
         self.slot_off = rig.WP[hs] - rig.WP[h]          # klidový posun handslot vůči ruce (svět)
         self.slot_rot = qmul(qinv(rig.WR[h]), rig.WR[hs])
         self.height = max(WP[n('head')][1] + 0.2, 1.0)
+        # střed sevřené pěsti (otvor, kterým prochází násada) vůči kosti ruky v klidovém rámci
+        own = {}
+        for s in 'lr': self.ps.curl(own, s, 1.0, 1.0)
+        R0, T0, D0, P0 = rig.pose(own)
+        self.fist_off = {}
+        for s in 'lr':
+            pts = [P0[n('middle_0%d_%s' % (k, s))] for k in (1, 2, 3)]
+            m3 = n('middle_03_' + s); m2 = n('middle_02_' + s)
+            tip = P0[m3] + qrot(D0[m3], (WP[m3] - WP[m2]) * 1.2)
+            palm = WP[n('hand_' + s)] + (WP[n('middle_01_' + s)] - WP[n('hand_' + s)]) * 0.75
+            c = (np.mean(pts + [tip], 0) * 0.6 + palm * 0.4)
+            self.fist_off[s] = c - WP[n('hand_' + s)]
 
     # ---------------- základní postoj
     def base(self, own, t=0.0, breath=True):
@@ -453,7 +673,8 @@ class Clips:
                 hip = 5 + 19 * math.cos(2 * math.pi * p)
                 knee = 14 * bump(p, 0.13, 0.07) + 58 * bump(p, 0.72, 0.11) + 4
                 ankle = -6 * bump(p, 0.07, 0.04) + 9 * bump(p, 0.42, 0.1) - 16 * bump(p, 0.6, 0.05) + 4 * bump(p, 0.85, 0.08)
-            ps.legs(own, s, hip, knee, ankle, abd=1.0)
+            # došlap blízko osy těla (stopa ~10–15 cm), švihová noha jde rovně pod kyčlí
+            ps.legs(own, s, hip, knee, ankle, abd=-1.5 if not run else -2.5)
         c = math.cos(2 * math.pi * ph)
         yaw = (7 if run else 5) * c
         own['pelvis'] = qmul(qaxis(Y, yaw), qaxis(Z, (2.5 if not run else 1.5) * math.cos(4 * math.pi * ph)))
@@ -503,11 +724,45 @@ class Clips:
         Rh = qmul(Rs, qinv(self.slot_rot))
         return qmul(Rh, qinv(rig.WR[h]))
 
-    def solve_arm(self, s, P, ov, target, pole, hand_D=None, palm=False):
-        """IK paže: handslot (pravá) / dlaň (palm) / zápěstí do cíle; ov = override D"""
+    def grip_hand(self, s, D_la, axis):
+        """natočení ruky: linie ukazováček–malíček (otvor pěsti) podél osy násady, co nejmenší ohyb zápěstí"""
+        a = qrot(D_la, self.ps.curl_axis[s])
+        u = axis / np.linalg.norm(axis)
+        if a @ u < 0: u = -u
+        return qmul(qbetween(a, u), D_la)
+
+    def spread_twist(self, s, D_ua, D_la, hand_D, share=0.6):
+        """kroucení zápěstí kolem osy předloktí převezme z části předloktí (jinak se zápěstí „škrtí“)"""
+        rig = self.rig; n = rig.n
+        w = qrot(D_la, rig.WP[n('hand_' + s)] - rig.WP[n('lowerarm_' + s)]); w = w / np.linalg.norm(w)
+        q = qmul(hand_D, qinv(D_la))
+        proj = (q[:3] @ w) * w
+        tw = np.array([proj[0], proj[1], proj[2], q[3]]); nn = np.linalg.norm(tw)
+        if nn < 1e-6: return D_la
+        tw /= nn
+        ang = 2 * math.atan2(np.linalg.norm(tw[:3]), tw[3])
+        if ang > math.pi: ang -= 2 * math.pi
+        axis = tw[:3] / (np.linalg.norm(tw[:3]) + 1e-12)
+        return qmul(qaxis(axis, math.degrees(ang * share)), D_la)
+
+    def solve_arm(self, s, P, ov, target, pole, hand_D=None, palm=False, grip_axis=None):
+        """IK paže: handslot (pravá) / dlaň (palm) / střed pěsti (grip_axis) / zápěstí do cíle; ov = override D"""
         rig = self.rig; n = rig.n
         ua, la, ha = n('upperarm_' + s), n('lowerarm_' + s), n('hand_' + s)
         root = P[ua]
+        if grip_axis is not None:
+            off = self.fist_off[s]; r_ua = rig.WP[la] - rig.WP[ua]; r_la = rig.WP[ha] - rig.WP[la]
+            hD = np.array([0, 0, 0, 1.0]); wrist = target - off
+            for _ in range(6):
+                elbow = ik2(root, wrist, self.l_ua[s], self.l_la[s], pole)
+                D_ua = qbetween(r_ua, elbow - root)
+                D_la = qmul(qbetween(qrot(D_ua, r_la), wrist - elbow), D_ua)
+                hD = self.grip_hand(s, D_la, grip_axis)
+                wrist = target - qrot(hD, off)
+            ov['upperarm_' + s] = D_ua
+            ov['lowerarm_' + s] = self.spread_twist(s, D_ua, D_la, hD)
+            ov['hand_' + s] = hD
+            return ov
         if s == 'r' and not palm: off = rig.WP[n('handslot.r')] - rig.WP[ha]
         elif palm: off = (rig.WP[n('middle_01_' + s)] - rig.WP[ha]) * 0.7
         else: off = np.zeros(3)
@@ -526,13 +781,15 @@ class Clips:
                 wrist = wrist_new
             else: break
         ov['upperarm_' + s] = D_ua; ov['lowerarm_' + s] = D_la
-        if hand_D is not None: ov['hand_' + s] = hand_D
+        if hand_D is not None:
+            ov['hand_' + s] = hand_D
+            ov['lowerarm_' + s] = self.spread_twist(s, D_ua, D_la, hand_D)
         return ov
 
     def hold_target(self, P):
         n = self.rig.n; H = self.height
         ua = P[n('upperarm_r')]
-        return np.array([ua[0] * 1.3, 0.55 * H, P[n('pelvis')][2] + 0.18 * H / 2.04])
+        return np.array([ua[0] * 1.2, 0.52 * H, P[n('pelvis')][2] + 0.22 * H / 2.04])
 
     def hold_pose(self, own, tool):
         """pravá ruka drží nástroj svisle u boku (předpočítané rotace paže z make_grips)"""
@@ -573,8 +830,8 @@ class Clips:
         own['spine_03'] = qmul(qaxis(Y, twist * 0.15), qaxis(X, 4))
         own['neck_01'] = qmul(qaxis(Y, -twist * 0.45), qaxis(X, -14))
         step = 0.5 + 0.5 * s
-        ps.legs(own, 'l', 16 + 4 * step, 26, -8, abd=7)
-        ps.legs(own, 'r', 2 - 4 * step, 22, -10, abd=-3)
+        ps.legs(own, 'l', 16 + 4 * step, 26, -8, abd=9)
+        ps.legs(own, 'r', 2 - 4 * step, 22, -10, abd=2)
         ps.curl(own, 'r', 1.0, 1.0); ps.curl(own, 'l', 1.0, 1.0)
         return own
 
@@ -609,7 +866,7 @@ class Clips:
         ov = {}
         self.solve_arm('r', P, ov, slot, P[n('upperarm_r')] + np.array([-0.5, -0.3, -0.2]), self.hand_for_tool(Rt, tool, 'work'))
         top = grip + qrot(Rt, (TOOLCFG[tool]['work_left'] - TOOLCFG[tool]['work_grip']) * self.grips[tool]['k'])
-        self.solve_arm('l', P, ov, top, P[n('upperarm_l')] + np.array([0.6, -0.3, 0.2]), None, palm=True)
+        self.solve_arm('l', P, ov, top, P[n('upperarm_l')] + np.array([0.6, -0.3, 0.2]), grip_axis=qrot(Rt, TOOLCFG[tool]['left_axis']))
         return self.finish(own, ov)
 
     def fork_state(self, ph):
@@ -620,8 +877,8 @@ class Clips:
         own['spine_01'] = qmul(qaxis(X, 14 + 18 * dip - 8 * lift), qaxis(Y, 22 * lift - 10))
         own['spine_02'] = qmul(qaxis(X, 8 + 10 * dip), qaxis(Y, 10 * lift - 5))
         own['neck_01'] = qaxis(X, -10 - 14 * dip)
-        ps.legs(own, 'l', 22 + 12 * dip, 22 + 30 * dip, -10 - 6 * dip, abd=6)
-        ps.legs(own, 'r', 4 + 10 * dip, 16 + 30 * dip, -12 - 6 * dip, abd=-2)
+        ps.legs(own, 'l', 22 + 12 * dip, 22 + 30 * dip, -10 - 6 * dip, abd=8)
+        ps.legs(own, 'r', 4 + 10 * dip, 16 + 30 * dip, -12 - 6 * dip, abd=2)
         ps.curl(own, 'r', 1.0, 1.0); ps.curl(own, 'l', 1.0, 1.0)
         return own
 
@@ -650,17 +907,20 @@ class Clips:
         ov = {}
         self.solve_arm('r', P, ov, slot, P[n('upperarm_r')] + np.array([-0.5, -0.3, -0.3]), self.hand_for_tool(Rt, tool, 'work'))
         other = grip + qrot(Rt, (TOOLCFG[tool]['work_left'] - TOOLCFG[tool]['work_grip']) * self.grips[tool]['k'])
-        self.solve_arm('l', P, ov, other, P[n('upperarm_l')] + np.array([0.5, -0.5, -0.1]), None, palm=True)
+        self.solve_arm('l', P, ov, other, P[n('upperarm_l')] + np.array([0.5, -0.5, -0.1]), grip_axis=qrot(Rt, TOOLCFG[tool]['left_axis']))
         return self.finish(own, ov)
 
 
 # ------------------------------------------------------------------ úchop (GRIP)
 # hold = nesení (pěst kolem násady, nástroj svisle), work = práce (kosa: prostřední rukojeť, vidle: konec násady)
 TOOLCFG = {
-    'scythe': {'len': 1.90, 'hold_up': +1, 'hold_grip': np.array([0.31, 0.0, 0.0]), 'work_sign': +1,
-               'work_grip': np.array([0.33, -0.62, 0.0]), 'work_left': np.array([0.47, -0.88, 0.0])},
+    # *_axis = směr násady v místě úchopu (souřadnice modelu nástroje): pěst ji obepíná
+    'scythe': {'len': 1.90, 'hold_up': +1, 'hold_grip': np.array([0.335, 0.0, 0.0]), 'work_sign': +1,
+               'work_grip': np.array([0.335, -0.62, 0.0]), 'work_left': np.array([0.45, -0.85, 0.0]),
+               'hold_axis': Y, 'work_axis': Y, 'left_axis': X},
     'pitchfork': {'len': 1.50, 'hold_up': -1, 'hold_grip': np.array([0.0, 0.0, -0.077]), 'work_sign': -1,
-                  'work_grip': np.array([0.0, 0.80, -0.077]), 'work_left': np.array([0.0, 0.54, -0.077])},
+                  'work_grip': np.array([0.0, 0.80, -0.077]), 'work_left': np.array([0.0, 0.54, -0.077]),
+                  'hold_axis': Y, 'work_axis': Y, 'left_axis': Y},
 }
 
 
@@ -677,21 +937,23 @@ def make_grips(rig, char_fit):
     own = clips.base({}, 0.0, breath=False)
     R, T, D, P = rig.pose(own)
     target = clips.hold_target(P)
-    ov = clips.solve_arm('r', P, {}, target, P[n('upperarm_r')] + np.array([-0.3, -0.2, -0.6]), None)
+    ov = clips.solve_arm('r', P, {}, target, P[n('upperarm_r')] + np.array([-0.4, -0.3, -0.5]), grip_axis=Y)
+    clips.ps.curl(own, 'r', 1.0, 1.0)
     R, T, D, P = rig.pose(own, ov)
     par = lambda nm: D[rig.par[n(nm)]]
     clips.hold_own = {'upperarm_r': qmul(qinv(par('upperarm_r')), ov['upperarm_r']),
-                      'lowerarm_r': qmul(qinv(ov['upperarm_r']), ov['lowerarm_r'])}
+                      'lowerarm_r': qmul(qinv(ov['upperarm_r']), ov['lowerarm_r']),
+                      'hand_r': qmul(qinv(ov['lowerarm_r']), ov['hand_r'])}
     hs = n('handslot.r'); Rs = qmul(D[hs], rig.WR[hs])
     for tool, c in TOOLCFG.items():
         k = grips[tool]['k']
         Rt = np.array([0, 0, 0, 1.0]) if c['hold_up'] > 0 else qaxis(Z, 180)
         gp = c['hold_grip'].copy()
         bottom = -0.95 if c['hold_up'] > 0 else 0.95
-        gp[1] = bottom + c['hold_up'] * (P[hs][1] - 0.01) / k
+        gp[1] = bottom + c['hold_up'] * (target[1] - 0.01) / k
         gp[1] = max(-0.85, min(0.85, gp[1]))
         c['hold_grip'] = gp
-        O = P[hs] - qrot(Rt, gp * k)
+        O = target - qrot(Rt, gp * k)
         grips[tool]['hold'] = {'q': qmul(qinv(Rs), Rt), 'p': qrot(qinv(Rs), O - P[hs])}
     # --- práce: úchop ze střední fáze pohybu, ruka pokračuje předloktím
     for tool, fn in (('scythe', 'mow'), ('pitchfork', 'fork')):
@@ -699,7 +961,7 @@ def make_grips(rig, char_fit):
             own = clips.mow_body(0.0); R, T, D, P = clips.finish(own); grip, Rt = clips.mow_tool(P, 0.0, tool)
         else:
             own = clips.fork_body(0.5, 0.0); R, T, D, P = clips.finish(own); grip, Rt = clips.fork_tool(P, 0.5, 0.0, tool)
-        ov = clips.solve_arm('r', P, {}, grip, P[n('upperarm_r')] + np.array([-0.5, -0.3, -0.2]), None)
+        ov = clips.solve_arm('r', P, {}, grip, P[n('upperarm_r')] + np.array([-0.5, -0.3, -0.2]), grip_axis=qrot(Rt, TOOLCFG[tool]['work_axis']))
         R, T, D, P2 = clips.finish(own, ov)
         Rs = qmul(D[hs], rig.WR[hs])
         O = grip - qrot(Rt, TOOLCFG[tool]['work_grip'] * grips[tool]['k'])
@@ -745,6 +1007,13 @@ def process(name, preview=None):
         g.write_acc(prim['attributes']['JOINTS_0'], J2); g.write_acc(prim['attributes']['WEIGHTS_0'], W2)
         extras['lef_weights_fixed'] = FIX_VERSION
         print(name, 'váhy opraveny, vyhlazeno', nm, 'vrcholů')
+    if extras.get('lef_fingers') != FINGER_VERSION:
+        J = g.acc(prim['attributes']['JOINTS_0']).astype(int); W = g.acc(prim['attributes']['WEIGHTS_0']).astype(float)
+        J2, W2, nm = rerig_fingers(g, rig, P, I, J, W)
+        g.write_acc(prim['attributes']['JOINTS_0'], J2); g.write_acc(prim['attributes']['WEIGHTS_0'], W2)
+        extras['lef_fingers'] = FINGER_VERSION
+        print(name, 'prsty:', nm)
+        rig = Rig(g)
     fit = FIT['woman' if name.startswith('woman') else 'man']
     grips, clips = make_grips(rig, fit)
     j['animations'] = [a for a in j['animations'] if not a['name'].startswith('Farm_')]
@@ -818,7 +1087,7 @@ def render_preview(name, outdir):
         for c in range(4): out += W[:, c:c + 1] * np.einsum('nij,nj->ni', M[Jn[:, c]], Ph)[:, :3]
         return out, WP, WR
 
-    def draw(polys, yaw, size=(420, 640), center=(0, 1.0, 0), scale=None):
+    def draw(polys, yaw, size=(420, 640), center=(0, 1.0, 0), scale=None, focus=None):
         img = Image.new('RGB', size, (205, 225, 240)); d = ImageDraw.Draw(img)
         c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
         Rm = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
@@ -833,14 +1102,18 @@ def render_preview(name, outdir):
             ti = np.clip((u * ts).astype(int), 0, ts); col = tx[ti[:, 1], ti[:, 0]].astype(float)
             L = np.array([0.4, 0.8, 0.6]); L /= np.linalg.norm(L)
             col = np.clip(col * (0.35 + 0.65 * np.abs(nr @ L))[:, None], 0, 255).astype(np.uint8)
-            px = (Xv[:, 0] - center[0]) * scale + size[0] / 2; py = size[1] - 20 - (Xv[:, 1]) * scale
+            if focus is not None:
+                fv = np.asarray(focus) @ Rm.T
+                px = (Xv[:, 0] - fv[0]) * scale + size[0] / 2; py = size[1] / 2 - (Xv[:, 1] - fv[1]) * scale
+            else:
+                px = (Xv[:, 0] - center[0]) * scale + size[0] / 2; py = size[1] - 20 - (Xv[:, 1]) * scale
             allf.append((dep, px, py, Ii, col))
         deps = np.concatenate([f[0] for f in allf]); src = np.concatenate([np.full(len(f[0]), i) for i, f in enumerate(allf)])
         idx = np.concatenate([np.arange(len(f[0])) for f in allf])
         for o in np.argsort(deps):
             dep, px, py, Ii, col = allf[src[o]]; t = Ii[idx[o]]
             d.polygon([(px[t[0]], py[t[0]]), (px[t[1]], py[t[1]]), (px[t[2]], py[t[2]])], fill=tuple(col[idx[o]]))
-        d.line([(0, size[1] - 20), (size[0], size[1] - 20)], fill=(90, 90, 90))
+        if focus is None: d.line([(0, size[1] - 20), (size[0], size[1] - 20)], fill=(90, 90, 90))
         return img
 
     def tool_mesh(tname, mode, WP, WR):
@@ -850,7 +1123,7 @@ def render_preview(name, outdir):
         V = qrot(np.broadcast_to(WR[hs], (len(Pm), 4)), qrot(np.broadcast_to(q, (len(Pm), 4)), Pm * grip[tname]['k']) + np.array(tg['pos'])) + WP[hs]
         return (V, Ii, uv, tx)
 
-    shots = [('Farm_Idle', [0.0], None, (0, 90)), ('Farm_Walk', [0, 0.18, 0.36, 0.54, 0.72, 0.9], None, (90,)),
+    shots = [('Farm_Idle', [0.0], None, (0, 90)), ('Farm_Walk', [0, 0.18, 0.36, 0.54, 0.72, 0.9], None, (90,)), ('Farm_Walk', [0, 0.27, 0.54, 0.81], None, (0,)),
              ('Farm_Run', [0, 0.12, 0.24, 0.36, 0.48, 0.6], None, (90,)), ('Farm_Carry', [0.0, 0.3], None, (90,)),
              ('Farm_Hold', [0.0], 'scythe', (0, 90, 35)), ('Farm_HoldWalk', [0.0, 0.27, 0.54], 'scythe', (60,)),
              ('Farm_Mow', [0, 0.25, 0.5, 0.75, 1.0, 1.25], 'scythe', (20,)), ('Farm_Mow', [0, 0.5, 1.0], 'scythe', (100,)),
@@ -865,7 +1138,19 @@ def render_preview(name, outdir):
             for y in yaws: ims.append(draw(polys, y))
         row = Image.new('RGB', (420 * len(ims), 640))
         for i, im in enumerate(ims): row.paste(im, (420 * i, 0))
-        row.save(os.path.join(outdir, '%s_%s.png' % (name, an + ('' if yaws[0] != 100 else '_bok'))))
+        row.save(os.path.join(outdir, '%s_%s.png' % (name, an + {100: '_bok', 0: '_zepredu'}.get(yaws[0], '') if (an == 'Farm_Walk' or yaws[0] == 100) else an)))
+    # detail rukou: (klip, čas, nástroj, kost, pohledy)
+    ims = []
+    for an, t, tool, bone, yaws in (('Farm_Hold', 0.0, 'scythe', 'hand_r', (-90, -30, 30)), ('Farm_Mow', 0.0, 'scythe', 'hand_r', (0, 60)),
+                                    ('Farm_Mow', 0.0, 'scythe', 'hand_l', (0, 60, 120)), ('Farm_Mow', 0.8, 'scythe', 'hand_l', (0, 60)),
+                                    ('Farm_Fork', 0.4, 'pitchfork', 'hand_l', (0, 60))):
+        T, R = sample(an, t); V, WP, WR = skin(T, R)
+        polys = [(V, I, UV, tex)]
+        if tool: polys.append(tool_mesh(tool, 'work' if an in ('Farm_Mow', 'Farm_Fork') else 'hold', WP, WR))
+        for y in yaws: ims.append(draw(polys, y, size=(360, 360), scale=1800, focus=WP[rig.n(bone)]))
+    row = Image.new('RGB', (360 * 6, 360 * ((len(ims) + 5) // 6)))
+    for i, im in enumerate(ims): row.paste(im, (360 * (i % 6), 360 * (i // 6)))
+    row.save(os.path.join(outdir, '%s_ruce.png' % name))
     print('náhled', outdir)
 
 
