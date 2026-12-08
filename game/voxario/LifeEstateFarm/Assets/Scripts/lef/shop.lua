@@ -72,7 +72,7 @@ function M.Draw()
                     ui.label(string.format("%s na vleku: %.0f kg (%s/kg)", d.name, c.box.grain, items.Money(d.sell)), TEXT)
                     if ui.button("Prodat obilí (" .. items.Money(c.box.grain * d.sell) .. ")", 420, 46) then M.SellGrain(c.box, c.Changed) end
                 end
-                for _, id in ipairs({ "milk", "goat_milk", "wool", "egg", "cheese", "goat_cheese", "butter", "curd" }) do
+                for _, id in ipairs({ "milk", "goat_milk", "wool", "egg", "cheese", "goat_cheese", "butter", "curd", "plum", "juice", "jam" }) do
                     local n = inventory.Count(id)
                     if n > 0.01 then
                         local d = items.Defs[id]

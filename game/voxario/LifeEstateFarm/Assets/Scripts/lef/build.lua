@@ -147,8 +147,14 @@ M.PLANS = {
         stages = { { name = "Základy", need = { beton = 6 }, hours = 4, labor = 600 },
                    { name = "Zdivo a okna", need = { cihly = 2, okno = 3, malta = 4 }, hours = 8, labor = 1300 },
                    { name = "Střecha a vybavení", need = { tasky = 6, late = 3, plech = 4 }, hours = 6, labor = 1000 } } },
+    orchard = { name = "Ovocný sad s moštárnou", price = 460, w = 31.0, d = 23.0, sign = { 14.0, 11.6 },
+        desc = "Oplocený sad 30 × 22 m: 10 jabloní, 4 švestky a dřevěná moštárna s lisem a kotlem. Švestky zrají v létě, " ..
+            "jablka na podzim – očešeš je [E] v sadu, v moštárně z nich uděláš mošt a povidla.",
+        stages = { { name = "Příprava půdy a kůly", need = { rezivo = 1, beton = 1 }, hours = 5, labor = 500 },
+                   { name = "Pletivo, výsadba a bouda", need = { rezivo = 2, plech = 4 }, hours = 8, labor = 900 },
+                   { name = "Lis, kotel a střecha", need = { tasky = 3, late = 2 }, hours = 4, labor = 600 } } },
 }
-M.PLAN_ORDER = { "beehouse", "dairy", "greenhouse", "machine_shed", "grain_store" }
+M.PLAN_ORDER = { "beehouse", "dairy", "orchard", "greenhouse", "machine_shed", "grain_store" }
 
 function M.BuyPlan(kind)
     local p = M.PLANS[kind]
@@ -194,6 +200,20 @@ local function corners(x, z, yaw, w, d)
     return out
 end
 
+-- vzdálenost bodu od příjezdové cesty ke statku (lomená čára z layout.json)
+local function drivewayDist(x, z)
+    local d = 1e9
+    local pts = world.Layout.driveway or {}
+    for i = 1, #pts - 1 do
+        local ax, az, bx, bz = pts[i][1], pts[i][2], pts[i + 1][1], pts[i + 1][2]
+        local vx, vz = bx - ax, bz - az
+        local t = max(0, min(1, ((x - ax) * vx + (z - az) * vz) / max(1e-6, vx * vx + vz * vz)))
+        d = min(d, sqrt((x - ax - vx * t) ^ 2 + (z - az - vz * t) ^ 2))
+    end
+    return d
+end
+M.DrivewayDist = drivewayDist
+
 -- místo pro stavbu: na statku, mimo cesty, louky, pole a ostatní stavby, ne moc z kopce
 function M.CheckPlace(kind, x, z, yaw)
     local p = M.PLANS[kind]
@@ -212,9 +232,25 @@ function M.CheckPlace(kind, x, z, yaw)
         lo, hi = min(lo, h), max(hi, h)
         local g = world.GroundType(c[1], c[2])
         if g == "r" then return false, "Stavba by stála na silnici" end
+        if drivewayDist(c[1], c[2]) < 4.5 then return false, "Stavba by zatarasila příjezdovou cestu" end
         if world.MeadowAt(c[1], c[2]) then return false, "Na louce stavět nejde" end
         if crops.At(c[1], c[2]) then return false, "Na poli stavět nejde" end
         if W.water_level and W.water_level(c[1], c[2]) and W.water_level(c[1], c[2]) > h then return false, "Ve vodě stavět nejde" end
+    end
+    -- příjezdová cesta nesmí vést skrz půdorys (rohy mohou ležet mimo ni)
+    do
+        local dp = world.Layout.driveway or {}
+        local a = rad(yaw)
+        for i = 1, #dp - 1 do
+            local ax, az, bx, bz = dp[i][1], dp[i][2], dp[i + 1][1], dp[i + 1][2]
+            local n = math.max(1, math.floor(sqrt((bx - ax) ^ 2 + (bz - az) ^ 2) / 2))
+            for k = 0, n do
+                local px, pz = ax + (bx - ax) * k / n, az + (bz - az) * k / n
+                local dx, dz = px - x, pz - z
+                local lx, lz = dx * cos(a) - dz * sin(a), dx * sin(a) + dz * cos(a)
+                if abs(lx) < p.w / 2 + 3 and abs(lz) < p.d / 2 + 3 then return false, "Stavba by zatarasila příjezdovou cestu" end
+            end
+        end
     end
     if hi - lo > 1.2 then return false, string.format("Terén je moc svažitý (převýšení %.1f m, max 1,2 m)", hi - lo) end
     local r = sqrt(p.w * p.w + p.d * p.d) / 2
@@ -553,6 +589,7 @@ function M.DoorPoint(kind)
     if not s then return nil end
     if kind == "greenhouse" then return toWorld(s, 8.6, 0) end
     if kind == "dairy" then return toWorld(s, 2.2, 3.7) end
+    if kind == "orchard" then return toWorld(s, 10.5, 5.2) end
     return toWorld(s, 0, 2.6)
 end
 
@@ -813,6 +850,8 @@ function M.Draw(day, rail, europe)
                                 ui.label(string.format("Zelenina k sklizni: %.0f kg (u dveří [E])", M.veg), TEXT)
                             elseif s.kind == "beehouse" then
                                 ui.label(string.format("Med: %.1f kg (u včelína [E])", M.honey), TEXT)
+                            elseif s.kind == "orchard" then
+                                ui.label("Sad: [E] mezi stromy očesat, [E] u moštárny lis a kotel", TEXT)
                             elseif s.kind == "dairy" then
                                 ui.label("Zpracování mléka u dveří [E]: máslo, tvaroh, sýr, kozí sýr", TEXT)
                             end

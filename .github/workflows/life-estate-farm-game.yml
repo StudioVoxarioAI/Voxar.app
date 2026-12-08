@@ -205,6 +205,17 @@ jobs:
           for k in "mléčnice postavena" "várky" "zrání a vyzvednutí" "vyloženo na pult" "prodej ve stánku" "poptávka" "pokladnička" "výzvy" "mléčnice po načtení"; do
             grep -q "SELFTEST $k: true" dairy.log || { echo "::error::Mléčnice: $k nesedí"; grep "SELFTEST" dairy.log; exit 1; }
           done
+      - name: Samotest (ovocný sad a moštárna)
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP"
+          VOXARIO_SELFTEST_ONLY=orchard VOXARIO_NO_AUDIO=1 timeout 1200 xvfb-run -a -s "-screen 0 1600x900x24" ./game/LifeEstateFarm --selftest "$GITHUB_WORKSPACE/selftest" 2>&1 | tee "$GITHUB_WORKSPACE/orchard.log"
+          cd "$GITHUB_WORKSPACE"
+          if grep -E "Script error|disabled after repeated errors" orchard.log; then echo "::error::Chyba skriptu"; exit 1; fi
+          grep -q "SELFTEST hotovo" orchard.log || { echo "::error::Samotest sadu nedoběhl"; exit 1; }
+          for k in "sad postaven" "zrání" "stromy s plody" "česání" "lis a kotel" "vyzvednutí" "ovoce do inventáře a výkup" "konec sezóny" "ovoce na pultu" "výzvy v sadu" "sad po načtení"; do
+            grep -q "SELFTEST $k: true" orchard.log || { echo "::error::Sad: $k nesedí"; grep "SELFTEST" orchard.log; exit 1; }
+          done
       - name: Samotest (hra s přítelem – dvě instance)
         run: |
           cd "$RUNNER_TEMP"

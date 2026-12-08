@@ -7,7 +7,7 @@ local M = { open = false, stats = {}, unlocked = {}, yearStart = nil, year = 1, 
             toast = nil, toastT = 0, checkT = 0 }
 local ACCENT, TEXT, DIM, GOOD, BAR = "#e9c46a", "#f1ede2", "#a9b3a3", "#9fd36b", "#26302a"
 
-local STAT_KEYS = { "earned", "spent", "harvestKg", "hayKg", "km", "eggs", "manureKg", "bales", "dairyKg", "stallEur" }
+local STAT_KEYS = { "earned", "spent", "harvestKg", "hayKg", "km", "eggs", "manureKg", "bales", "dairyKg", "stallEur", "fruitKg", "juiceL" }
 
 local function zero()
     local s = {}
@@ -59,6 +59,10 @@ local ACH = {
       prog = function(c) return math.floor(c.s.dairyKg or 0) end, need = 25, reward = 350, unit = "kg" },
     { id = "stall300", name = "Z farmy", desc = "Utrž ve stánku u silnice {need}",
       prog = function(c) return c.s.stallEur or 0 end, need = 300, reward = 400, money = true },
+    { id = "fruit500", name = "Sadař", desc = "Očesej v sadu 500 kg ovoce",
+      prog = function(c) return math.floor(c.s.fruitKg or 0) end, need = 500, reward = 400, unit = "kg" },
+    { id = "juice100", name = "Moštař", desc = "Vylisuj 100 l moštu",
+      prog = function(c) return math.floor(c.s.juiceL or 0) end, need = 100, reward = 350, unit = "l" },
     { id = "train1", name = "Až do Hamburku", desc = "Doruč vlakem první zásilku",
       prog = function(c) return c.rail.delivered or 0 end, need = 1, reward = 400 },
     { id = "train10", name = "Obchodník Evropy", desc = "Doruč vlakem 10 zásilek",
@@ -119,6 +123,8 @@ function M.Harvest(kg) M.stats.harvestKg = M.stats.harvestKg + (kg or 0) end
 function M.Hay(kg) M.stats.hayKg = M.stats.hayKg + (kg or 0) end
 function M.Bale() M.stats.bales = (M.stats.bales or 0) + 1 end
 function M.Dairy(kg) M.stats.dairyKg = (M.stats.dairyKg or 0) + (kg or 0) end
+function M.Fruit(kg) M.stats.fruitKg = (M.stats.fruitKg or 0) + (kg or 0) end
+function M.Juice(l) M.stats.juiceL = (M.stats.juiceL or 0) + (l or 0) end
 function M.Stall(eur) M.stats.stallEur = (M.stats.stallEur or 0) + (eur or 0) end
 function M.Manure(kg) M.stats.manureKg = (M.stats.manureKg or 0) + (kg or 0) end
 

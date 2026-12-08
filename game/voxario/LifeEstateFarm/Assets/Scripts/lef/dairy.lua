@@ -26,13 +26,15 @@ M.recipeById = {}
 for _, r in ipairs(M.RECIPES) do M.recipeById[r.id] = r end
 
 M.STALL = { x = 6.5, z = 71, yaw = 270 }     -- u příjezdové cesty, pultem k cestě
-M.STALL_GOODS = { "egg", "milk", "goat_milk", "cheese", "goat_cheese", "butter", "curd" }
+M.STALL_GOODS = { "egg", "milk", "goat_milk", "cheese", "goat_cheese", "butter", "curd", "apple", "plum", "juice", "jam" }
 M.STALL_MODEL = { egg = "eggs", milk = "milk", goat_milk = "goat_milk", cheese = "cheese", goat_cheese = "goat_cheese",
-                  butter = "butter", curd = "curd" }
-M.STALL_MAX = { egg = 120, milk = 60, goat_milk = 30, cheese = 30, goat_cheese = 15, butter = 20, curd = 20 }
+                  butter = "butter", curd = "curd", apple = "apples", plum = "plums", juice = "juice", jam = "jam" }
+M.STALL_MAX = { egg = 120, milk = 60, goat_milk = 30, cheese = 30, goat_cheese = 15, butter = 20, curd = 20, apple = 200,
+                plum = 40, juice = 60, jam = 40 }
 M.MARKUP = 1.7            -- cena u stánku = výkup × 1,7
 -- průměrný prodej za hodinu (jednotky) za běžného dne
-M.DEMAND = { egg = 2.4, milk = 1.6, goat_milk = 0.5, cheese = 0.4, goat_cheese = 0.18, butter = 0.3, curd = 0.35 }
+M.DEMAND = { egg = 2.4, milk = 1.6, goat_milk = 0.5, cheese = 0.4, goat_cheese = 0.18, butter = 0.3, curd = 0.35, apple = 3.0,
+             plum = 0.6, juice = 0.9, jam = 0.35 }
 M.OPEN_H = { 7, 19 }
 
 function M.getMoney() return 0 end
