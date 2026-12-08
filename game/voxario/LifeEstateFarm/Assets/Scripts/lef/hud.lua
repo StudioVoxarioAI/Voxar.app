@@ -119,6 +119,15 @@ function M.DrawMap(layout, px, pz, facing)
     line(layout.road, "#2c2c2c", 6)
     line(layout.driveway, "#b8ad94", 3)
     for _, t in ipairs(layout.tracks) do line(t, "#8c7556", 2) end
+    if layout.rail then
+        local R = layout.rail
+        line({ { R.x0, R.z }, { R.x1, R.z } }, "#3a3a3a", 4)
+        for xx = R.x0, R.x1, 40 do
+            local ax, ay = P(xx, R.z)
+            ui.line(ax, ay - 4, ax, ay + 4, "#3a3a3a", 2)
+        end
+        line({ { R.siding[1], R.siding[3] }, { R.siding[2], R.siding[3] } }, "#3a3a3a", 3)
+    end
     for _, b in ipairs(layout.buildings) do
         local bx, by = P(b.x, b.z)
         ui.rect(bx - 4, by - 4, 8, 8, "#d8d0bc", 2)

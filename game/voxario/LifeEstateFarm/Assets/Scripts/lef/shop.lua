@@ -83,6 +83,10 @@ function M.Draw()
                 end
                 ui.end_tab()
             end
+            if ui.tab("Stavebniny") then
+                require("lef.build").DrawShopTab()
+                ui.end_tab()
+            end
             if ui.tab("Zvířata") then
                 animals.DrawShopTab(TEXT, ACCENT, DIM)
                 ui.end_tab()

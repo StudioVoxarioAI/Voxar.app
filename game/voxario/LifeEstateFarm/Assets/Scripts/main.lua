@@ -10,6 +10,11 @@
 -- Etapa 7: kůň s jízdou, beran, slepice a kohout s kurníkem (vejce), psí bouda.
 -- Etapa 9: pole a plodiny – parcely ke koupi (banka, karta Pozemky), orba pluhem, setí secím strojem (pšenice, ječmen,
 -- řepka podle kalendáře), růst po dnech, sklizeň kombajnem do zásobníku, přesyp na vlek, prodej ve výkupně (lef/crops.lua).
+-- Etapa 10: železnice přes krajinu (most přes řeku, nádraží Kamenice, osobní a nákladní vlaky podle jízdního řádu),
+-- silo Agro (příjem obilí, sklad, výkup) a vývoz vlakem do měst Evropy s denními cenami a zakázkami (lef/rail.lua, lef/europe.lua).
+-- Etapa 11: opravy statku (střecha, okna, omítka, okap) a stavby z plánů ze stavebnin – kůlna s naftovou nádrží, skleník,
+-- obilní sklad, včelín; stavební režim s náhledem, staveniště po fázích, stavební firma (lef/build.lua, tools/lef_build.py).
+-- Příběh: statek po dědovi Františkovi – kapitoly s úkoly, dopisy, deník [J] (lef/story.lua).
 -- Etapa 6: vesnice Lipová – domy sousedů, hospoda U Lípy, sousedé s denním programem, rozhovory a zakázky (lef/npc.lua).
 local world = require("lef.world")
 local player = require("lef.player")
@@ -30,6 +35,10 @@ local coop = require("lef.coop")
 local npc = require("lef.npc")
 local town = require("lef.town")
 local crops = require("lef.crops")
+local rail = require("lef.rail")
+local europe = require("lef.europe")
+local build = require("lef.build")
+local story = require("lef.story")
 
 local G = { mode = "menu", money = 250, day = 1, char = nil, menuOpen = false, lastTod = nil, held = nil, heldId = nil }
 _G.lef = G
@@ -60,6 +69,10 @@ animals.Bind(getMoney, addMoney, log)
 npc.Bind(getMoney, addMoney, log)
 town.Bind(getMoney, addMoney, log)
 crops.Bind(getMoney, addMoney, log)
+rail.Bind(getMoney, addMoney, log)
+build.Bind(getMoney, addMoney, log)
+story.Bind(getMoney, addMoney, log)
+build.OnEvent = function(kind) story.Event(kind) end
 hud.parcels = crops.MapRects
 town.advance = function(h)
     local tod = env().time_of_day or 12
@@ -79,7 +92,10 @@ local function newDay(n)
     local oldSeason = seasons.Season(G.day)
     G.day = G.day + n
     bank.NewDay(n)
-    for d = G.day - n + 1, G.day do animals.NewDay(d); if not coop.IsClient() then crops.NewDay(d) end end
+    for d = G.day - n + 1, G.day do
+        animals.NewDay(d)
+        if not coop.IsClient() then crops.NewDay(d); rail.NewDay(d); build.NewDay(d) end
+    end
     crops.day = G.day
     seasons.ApplySun(G.day)
     local s = seasons.Season(G.day)
@@ -110,6 +126,25 @@ local function updateHeld()
 end
 
 -- ------------------------------------------------------------------ ukládání
+-- práce na opravě nebo stavbě: posune čas, stojí energii a jídlo (true = hotovo)
+function G.Work(hours, msg)
+    if needs.energy < hours * 6 + 4 then log("Jsi moc unavený – nejdřív se vyspi nebo se najez.", "#ffb27a"); return false end
+    local tod = env().time_of_day or 12
+    tod = tod + hours
+    if tod >= 24 then tod = tod - 24; newDay(1) end
+    _G.world.environment({ time_of_day = tod })
+    G.lastTod = tod
+    farm.Advance(hours, _G.world.weather())
+    needs.energy = math.max(0, needs.energy - hours * 6)
+    needs.hunger = math.max(0, needs.hunger - hours * 3)
+    needs.thirst = math.max(0, needs.thirst - hours * 4)
+    if coop.IsHost and coop.IsHost() then coop.Slept(0, tod) end
+    player.Action("Use_Item", 1.5)
+    log(string.format("%s %.1f h práce (je %d:%02d).", msg or "Pracuješ…", hours, math.floor(tod), math.floor((tod % 1) * 60)), "#cfe3b8")
+    return true
+end
+build.workFn = function(h, msg) return G.Work(h, msg) end
+
 local function saveKey() return "lef.save." .. (G.char and G.char.id or "test") end
 local function coopKey() return "lef.coop." .. (G.char and G.char.id or "test") end
 
@@ -125,7 +160,7 @@ function G.Save()
     local e = env()
     settings.set(saveKey(), { v = 1, money = G.money, day = G.day, tod = e.time_of_day or 8, x = x, z = z, yaw = player.facing,
         fp = player.cam.fp, inv = inventory.Serialize(), needs = needs.Serialize(), farm = farm.Serialize(),
-        vehicles = vehicles.Serialize(), bank = bank.Serialize(), animals = animals.Serialize(), npc = npc.Serialize(), crops = crops.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
+        vehicles = vehicles.Serialize(), bank = bank.Serialize(), animals = animals.Serialize(), npc = npc.Serialize(), crops = crops.Serialize(), rail = rail.Serialize(), build = build.Serialize(), story = story.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
     if settings.save then settings.save() end
 end
 
@@ -166,6 +201,9 @@ function G.StartGame(char, snap)
         bank.Reset()
         animals.Deserialize(snap.animals, hx, hz)
         crops.Deserialize(snap.crops); crops.ApplyNet(snap.crops); crops.remote = true
+        rail.Deserialize(snap.rail); rail.remote = true
+        build.Deserialize(snap.build); build.remote = true
+        story.Deserialize(nil); story.remote = true
         _G.world.environment({ time_of_day = snap.tod or 8 })
         _G.world.weather({ snow_cover = tonumber(snap.snow) or 0, wetness = tonumber(snap.wet) or 0 })
         if type(snap.weather) == "table" then _G.world.weather(snap.weather) end
@@ -182,6 +220,9 @@ function G.StartGame(char, snap)
         bank.Deserialize(data.bank)
         animals.Deserialize(data.animals, data.x or L.spawn.x, data.z or L.spawn.z)
         crops.Deserialize(data.crops); crops.remote = false
+        rail.Deserialize(data.rail); rail.remote = false
+        build.Deserialize(data.build); build.remote = false
+        story.Deserialize(data.story); story.remote = false
         _G.world.environment({ time_of_day = data.tod or 8 })
         _G.world.weather({ snow_cover = tonumber(data.snow) or 0 })
         if data.fp and not player.cam.fp then player.ToggleView() end
@@ -197,6 +238,10 @@ function G.StartGame(char, snap)
         bank.Reset()
         animals.NewGame(L.spawn.x, L.spawn.z)
         crops.NewGame(); crops.remote = false
+        rail.Deserialize(nil); rail.remote = false
+        build.Deserialize(nil); build.remote = false
+        story.NewGame(char); story.remote = false
+        if G.selftest or game.env("VOXARIO_SELFTEST_ONLY") then story.popup, story.queue = nil, nil end
         _G.world.environment({ time_of_day = 7.5 })
         if options.s.fp then player.ToggleView() end
         local city = creator.CityById(char.city)
@@ -208,6 +253,13 @@ function G.StartGame(char, snap)
     town.Build()
     crops.day = G.day
     crops.Build(G.day)
+    do
+        local home = creator.CityById(coop.IsClient() and coop.hostChar and coop.hostChar.city or char.city)
+        rail.home = europe.byId[home.id] or { id = home.id, name = home.name, lat = home.lat or 50, lon = home.lon or 14 }
+    end
+    rail.Build()
+    build.Build()
+    story.SetPlayer(char)
     seasons.ApplySun(G.day)
     G.mode = "play"
     G.lastTod = env().time_of_day
@@ -223,6 +275,8 @@ function G.ToMenu()
     npc.Destroy()
     town.Destroy(); town.Close()
     crops.Destroy()
+    rail.Destroy(); rail.Close()
+    build.Destroy(); build.Close(); story.open, story.popup = false, nil
     bank.open, dealer.open = false, false
     farm.ClearAll()
     player.Destroy()
@@ -265,6 +319,10 @@ local function interaction()
     do
         local tp, tfn = town.Interaction(env().time_of_day or 12, coop.IsClient())
         if tp then return tp, tfn end
+        local rp, rfn = rail.Interaction(env().time_of_day or 12, coop.IsClient())
+        if rp then return rp, rfn end
+        local bp, bfn = build.Interaction()
+        if bp then return bp, bfn end
     end
     local tractor = vehicles.Nearest(1.6, "drive")
     if tractor and tractor.owner and coop.Active() then
@@ -303,7 +361,14 @@ local function interaction()
             local tod = e.time_of_day or 22
             local hours = (24 - tod) + 6
             if tod < 6 then hours = 6 - tod else newDay(1) end
-            needs.Sleep(hours)
+            local w0 = _G.world.weather() or {}
+            if build.RoofLeaks() and ((w0.rain or 0) > 0.2 or (w0.wetness or 0) > 0.5) then
+                needs.Sleep(hours * 0.6)
+                needs.energy = math.min(needs.energy, 70)
+                log("Celou noc ti kapalo na postel děravou střechou – moc ses nevyspal.", "#ffb27a")
+            else
+                needs.Sleep(hours)
+            end
             farm.Advance(hours, _G.world.weather())
             _G.world.environment({ time_of_day = 6.0 })
             G.lastTod = 6.0
@@ -566,6 +631,231 @@ local function Selftest()
         return
     end
     -- etapa 7: kůň (jízda), beran, slepice s kurníkem a vejci, kohout, pes v boudě (VOXARIO_SELFTEST_ONLY=farmyard)
+    -- etapa 11: opravy statku, stavby z plánů a příběh (VOXARIO_SELFTEST_ONLY=build)
+    if only == "build" then
+        settings.set("lef.save.selftest", nil)
+        G.StartGame({ id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" })
+        G.noLook, G.freeCam = true, true
+        G.money = 60000
+        _G.world.environment({ time_of_day = 10.0 })
+        _G.world.weather({ rain = 0, clouds = 0.3, snow = 0, wetness = 0 })
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(4.0)
+        local fh = world.buildings.farmhouse
+        local function lookL(name, lx, ly, lz, tx, ty, tz, wait)
+            local x, z = world.ToWorld("farmhouse", lx, lz)
+            local ax, az = world.ToWorld("farmhouse", tx, tz)
+            lookFrom(x, fh.y + ly, z, ax, fh.y + ty, az); timer.sleep(wait or 1.5); shot(name)
+        end
+        game.log(string.format("SELFTEST statek: stav %d %%, zatéká %s", math.floor(build.Condition() * 100), tostring(build.RoofLeaks())))
+        lookL("111-statek-poskozeny", -3, 3.2, 19, -1, 3.0, 0, 2.0)
+        lookL("112-statek-zezadu", 6, 4.0, -17, 2, 4.0, 0, 1.5)
+        lookL("113-strecha-detail", -2.6, 6.5, 12, -2.6, 6.2, 2.6, 1.0)
+        -- příběh: dopis a deník
+        G.noHud = false
+        story.popup, story.queue = "notar", { "deda" }
+        timer.sleep(0.8); shot("114-dopis-notar")
+        story.Close(); timer.sleep(0.6); shot("115-dopis-deda")
+        story.Close(); story.open = true; timer.sleep(0.6); shot("116-denik"); story.open = false
+        -- stavebniny
+        do local qx, qz = world.ToWorld("shop", -2.6, 5.0); player.Teleport(qx, qz, 0) end
+        shop.open = true; timer.sleep(1.0); shot("117-stavebniny"); shop.open = false
+        for k, n in pairs({ tasky = 6, late = 4, okno = 2, malta = 9, barva = 2, okap = 1 }) do build.BuyMaterial(k, n) end
+        -- oprava na místě
+        local sp = build.spotById.roof_a
+        local sx, sz = world.ToWorld("farmhouse", sp.at[1], sp.at[2])
+        player.Teleport(sx, sz, 180)
+        timer.sleep(0.5)
+        local prompt = build.Interaction()
+        game.log("SELFTEST oprava prompt: " .. tostring(prompt))
+        needs.energy = 100
+        game.log("SELFTEST oprava střechy: " .. tostring(build.Repair(sp)))
+        for _, id in ipairs({ "roof_b", "win_a", "win_b", "plaster_a", "plaster_b", "gutter" }) do
+            needs.energy = 100
+            build.Repair(build.spotById[id])
+        end
+        game.log(string.format("SELFTEST statek po opravě: %d %%, materiál zbývá tasky %d", math.floor(build.Condition() * 100), build.stock.tasky or 0))
+        _G.world.environment({ time_of_day = 11.0 })
+        G.noHud = true
+        lookL("118-statek-opraveny", -3, 3.2, 19, -1, 3.0, 0, 2.0)
+        lookL("119-opraveny-zezadu", 6, 4.0, -17, 2, 4.0, 0, 1.5)
+        story.Update(G.StoryCtx()); story.Update(G.StoryCtx()); story.Update(G.StoryCtx())
+        game.log("SELFTEST příběh kapitola: " .. story.chapter)
+        story.popup, story.queue = nil, nil
+        -- plány a místa pro stavby kolem statku
+        local function findSpot(kind, r0)
+            for r = r0, 140, 6 do
+                for a = 0, 345, 15 do
+                    local x = fh.x + math.sin(math.rad(a)) * r
+                    local z = fh.z + math.cos(math.rad(a)) * r
+                    local yaw = (a + 180) % 360
+                    local ok = build.CheckPlace(kind, x, z, yaw)
+                    if ok then return x, z, yaw end
+                end
+            end
+        end
+        build.BuyPlan("greenhouse")
+        local gx, gz, gyaw = findSpot("greenhouse", 26)
+        game.log(string.format("SELFTEST místo skleník: %s %s", tostring(gx), tostring(gz)))
+        -- náhled stavby (stavební režim)
+        local px = gx - math.sin(math.rad(gyaw + 180)) * 0
+        player.Teleport(gx + math.sin(math.rad(gyaw)) * 14, gz + math.cos(math.rad(gyaw)) * 14, (gyaw + 180) % 360)
+        timer.sleep(0.6)
+        build.StartPlace("greenhouse")
+        build.rot = gyaw
+        for _ = 1, 10 do build.UpdatePlace(function() return false end); timer.sleep(0.05) end
+        G.noHud = false
+        lookFrom(gx + math.sin(math.rad(gyaw)) * 22, world.Height(gx, gz) + 7, gz + math.cos(math.rad(gyaw)) * 22, gx, world.Height(gx, gz) + 1, gz)
+        timer.sleep(1.2); shot("120-nahled-stavby")
+        game.log(string.format("SELFTEST náhled: jde stavět %s (%s)", tostring(build.placeOk), tostring(build.placeWhy)))
+        build.CancelPlace()
+        local placed = build.Place("greenhouse", gx, gz, gyaw)
+        game.log("SELFTEST položeno: " .. tostring(placed))
+        local site = build.sites[#build.sites]
+        local function siteShot(name)
+            G.noHud = true
+            lookFrom(gx + math.sin(math.rad(gyaw + 35)) * 22, world.Height(gx, gz) + 6, gz + math.cos(math.rad(gyaw + 35)) * 22, gx, world.Height(gx, gz) + 1.5, gz)
+            timer.sleep(1.5); shot(name)
+        end
+        siteShot("121-stavba-zaklady")
+        -- fáze 1 vlastníma rukama (materiál ze skladu), další fáze stavební firma přes noc
+        build.BuyMaterial("beton", 8); build.BuyMaterial("cihly", 1)
+        for _ = 1, 3 do needs.energy = 100; build.Work(site, 2) end
+        game.log(string.format("SELFTEST stavba po práci: fáze %d", site.stage))
+        siteShot("122-stavba-hruba")
+        build.HireCrew(site); newDay(1)
+        build.HireCrew(site); newDay(1)
+        game.log(string.format("SELFTEST skleník hotov: %s, fáze %d", tostring(build.Built("greenhouse")), site.stage))
+        _G.world.environment({ time_of_day = 15.0 })
+        siteShot("123-sklenik-hotovy")
+        lookFrom(gx + math.sin(math.rad(gyaw)) * 5, world.Height(gx, gz) + 1.7, gz + math.cos(math.rad(gyaw)) * 5, gx - math.sin(math.rad(gyaw)) * 3, world.Height(gx, gz) + 1.0, gz - math.cos(math.rad(gyaw)) * 3)
+        timer.sleep(1.2); shot("124-sklenik-zblizka")
+        -- další stavby (hotové rovnou přes stavební firmu)
+        for _, kind in ipairs({ "machine_shed", "grain_store", "beehouse" }) do
+            build.BuyPlan(kind)
+            local x, z, yaw = findSpot(kind, 30)
+            if x and build.Place(kind, x, z, yaw) then
+                local s2 = build.sites[#build.sites]
+                for _ = 1, 3 do build.HireCrew(s2); newDay(1) end
+                game.log(string.format("SELFTEST %s: fáze %d na %.0f %.0f", kind, s2.stage, x, z))
+            else
+                game.log("SELFTEST " .. kind .. ": místo nenalezeno")
+            end
+        end
+        game.log(string.format("SELFTEST stavby hotové: %d, zelenina %.0f kg, med %.1f kg", build.BuiltTotal(), build.veg, build.honey))
+        -- nádrž a sklad obilí
+        build.OrderDiesel(1500)
+        game.log(string.format("SELFTEST nafta v nádrži: %.0f l", build.diesel))
+        G.noHud = true
+        lookFrom(fh.x + 60, fh.y + 55, fh.z + 75, fh.x, fh.y, fh.z - 5)
+        timer.sleep(2.0); shot("125-statek-z-vysky")
+        for _, s2 in ipairs(build.sites) do
+            if s2.kind ~= "greenhouse" then
+                local p2 = build.PLANS[s2.kind]
+                local d = math.max(p2.w, p2.d) * 1.3 + 6
+                lookFrom(s2.x + math.sin(math.rad(s2.yaw + 30)) * d, s2.y + 5, s2.z + math.cos(math.rad(s2.yaw + 30)) * d, s2.x, s2.y + 2.5, s2.z)
+                timer.sleep(1.5); shot("126-" .. s2.kind)
+            end
+        end
+        -- okno Statek a uložení
+        G.noHud = false
+        build.open = true; build.tab = 2; timer.sleep(0.8); shot("127-okno-stavby"); build.open = false
+        story.Update(G.StoryCtx())
+        story.popup, story.queue = nil, nil
+        story.open = true; timer.sleep(0.6); shot("128-denik-dal"); story.open = false
+        local ser = build.Serialize()
+        local n = #build.sites
+        build.Deserialize(ser); build.Build()
+        game.log(string.format("SELFTEST uložení staveb: %s", tostring(#build.sites == n and build.Condition() >= 0.999)))
+        G.Save()
+        game.log("SELFTEST hotovo")
+        game.quit()
+        return
+    end
+    -- etapa 10: železnice, silo, vývoz do Evropy (VOXARIO_SELFTEST_ONLY=rail)
+    if only == "rail" then
+        settings.set("lef.save.selftest", nil)
+        G.StartGame({ id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" })
+        G.noLook, G.freeCam = true, true
+        G.money = 200000
+        _G.world.environment({ time_of_day = 8.55 })
+        _G.world.weather({ rain = 0, clouds = 0.25, snow = 0, wetness = 0 })
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(4.0)
+        local R = world.Layout.rail
+        game.log(string.format("SELFTEST trať: most x=%s, výška u nádraží %.1f m, segmentů %d", tostring(rail.bridgeX and math.floor(rail.bridgeX)),
+            rail.TrackY(880), #rail.segs))
+        local function look(name, x, y, z, tx, ty, tz, wait)
+            lookFrom(x, world.Height(x, z) + y, z, tx, world.Height(tx, tz) + ty, tz); timer.sleep(wait or 2.0); shot(name)
+        end
+        player.Teleport(880, 417.5, 0)
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(2.0)
+        local tp = rail.Interaction(8.55)
+        game.log("SELFTEST nádraží: " .. tostring(tp))
+        look("103-nadrazi-vlak", 850, 3.0, 402, 890, 2.5, 436, 2.5)
+        local pos = entity.get_position(rail.trains.pass.ids[1]) or {}
+        game.log(string.format("SELFTEST osobní vlak: x %.0f (stojí %s)", pos.x or pos[1] or 0, tostring(rail.passState)))
+        look("104-nastupiste", 910, 1.8, 432, 860, 1.8, 432, 1.5)
+        _G.world.environment({ time_of_day = 9.3 })
+        timer.sleep(1.5)
+        look("105-silo-vlak", 960, 6, 500, 1010, 8, 455, 2.5)
+        local fp = entity.get_position(rail.trains.freight.ids[1]) or {}
+        game.log(string.format("SELFTEST nákladní vlak: x %.0f z %.1f, u sila %s", fp.x or fp[1] or 0, fp.z or fp[3] or 0, tostring(rail.freightAtSilo)))
+        if rail.bridgeX then look("106-most", rail.bridgeX - 40, 5, R.z - 45, rail.bridgeX, 2, R.z, 2.0) end
+        -- příjem obilí z vleku u koše
+        dealer.Buy("tractor"); dealer.Buy("trailer")
+        local tr, tl
+        for _, v in ipairs(vehicles.list) do if v.kind == "tractor" then tr = v elseif v.kind == "trailer" then tl = v end end
+        local ix, iz = rail.IntakePoint()
+        local function put(v, x, z, yaw) v.x, v.z, v.yaw, v.v, v.sink = x, z, yaw, 0, 0; vehicles.Place(v) end
+        put(tr, ix + 6, iz, 270); put(tl, ix + 6 + tr.k.rear + tl.k.drawbar, iz, 270)
+        tr.hitch, tl.towedBy = tl, tr
+        tl.grain, tl.grainKind = 1400, "wheat"; vehicles.UpdateLoad(tl)
+        vehicles.Enter(tr)
+        timer.sleep(0.5)
+        game.log("SELFTEST silo příjem: " .. tostring(rail.Unload(tr, function(src) vehicles.UpdateLoad(src) end)))
+        local cx, cz = world.ToWorld("silo", 2, 19.5)
+        look("107-silo-koš", cx, 4.5, cz, ix, 1.0, iz, 1.5)
+        vehicles.Exit(true)
+        -- výkup a vývoz
+        rail.silo.wheat = rail.silo.wheat + 30000
+        rail.silo.rapeseed = 12000
+        local m0 = G.money
+        rail.SellLocal("rapeseed", 12000, G.day)
+        game.log(string.format("SELFTEST silo výkup řepky: %.2f", G.money - m0))
+        local m1 = G.money
+        local ok = rail.Ship("hamburg", "wheat", 10000, G.day)
+        local sh = rail.shipments[1]
+        game.log(string.format("SELFTEST vývoz Hamburk: %s, doprava %.2f, platba %.2f, dorazí den %d", tostring(ok), m1 - G.money,
+            sh and sh.pay or 0, sh and sh.arrive or 0))
+        local offers = europe.Offers(G.day, rail.home, crops.Month(G.day))
+        local o = offers[1]
+        rail.accepted[o.key] = { city = o.city, crop = o.crop, kg = o.kg, price = o.price, due = o.due }
+        rail.silo[o.crop] = (rail.silo[o.crop] or 0) + o.kg
+        local ok2 = rail.Ship(o.city, o.crop, o.kg, G.day, o.price, o.key)
+        game.log(string.format("SELFTEST zakázka: %s %.0f t %s za %d/t, odesláno %s", o.city, o.kg / 1000, o.crop, o.price, tostring(ok2)))
+        local m2 = G.money
+        for _ = 1, 10 do newDay(1) end
+        game.log(string.format("SELFTEST doručení: připsáno %.2f, na cestě %d, zakázka splněna %s", G.money - m2, #rail.shipments,
+            tostring(rail.done[o.key] == true)))
+        -- uložení
+        local ser = rail.Serialize()
+        local w = rail.silo.wheat
+        rail.Deserialize(ser)
+        game.log("SELFTEST uložení sila: " .. tostring(rail.silo.wheat == w))
+        _G.world.environment({ time_of_day = 10.5 })
+        G.noHud = false
+        rail.open = true; rail.sel = "hamburg"; timer.sleep(1.0); shot("108-silo-okno"); rail.open = false
+        hud.mapOpen = true; timer.sleep(0.8); shot("109-mapa-trat"); hud.mapOpen = false
+        _G.world.environment({ time_of_day = 21.0 })
+        timer.sleep(1.0)
+        look("110-nadrazi-vecer", 850, 3.0, 402, 890, 2.5, 436, 2.0)
+        G.Save()
+        game.log("SELFTEST hotovo")
+        game.quit()
+        return
+    end
     -- etapa 9: pole – orba, setí, růst, sklizeň kombajnem, přesyp na vlek, prodej, koupě parcely (VOXARIO_SELFTEST_ONLY=fields)
     if only == "fields" then
         settings.set("lef.save.selftest", nil)
@@ -1271,7 +1561,7 @@ function on_start()
 end
 
 local function overlay()
-    return G.menuOpen or options.open or shop.open or bank.open or dealer.open or inventory.open or hud.mapOpen or npc.IsOpen() or town.IsOpen()
+    return G.menuOpen or options.open or shop.open or bank.open or dealer.open or inventory.open or hud.mapOpen or npc.IsOpen() or town.IsOpen() or rail.IsOpen() or build.IsOpen() or story.IsOpen()
 end
 
 -- kombajn u výkupny (do 30 m od obchodu)
@@ -1338,11 +1628,19 @@ local function machineKeys()
         log(string.format("Osivo: %s (setí %s–%s, %s za buňku 5×5 m).", c.name, seasons.MONTHS[c.sow[1]], seasons.MONTHS[c.sow[2]],
             items.Money(c.seed)))
     end
-    if input.pressed("U") and t.k.combine then G.UnloadCombine(t) end
+    if input.pressed("U") and build.NearIntake(t) then
+        log(build.UnloadGrain(t, function(src) if src.k.cap then vehicles.UpdateLoad(src) end end) or "")
+        story.Event("grain")
+    elseif input.pressed("U") and rail.NearIntake(t) then
+        story.Event("grain")
+        if math.abs(t.v) > 0.5 then log("Při vysypávání zastav.")
+        else log(rail.Unload(t, function(src) if src.k.cap then vehicles.UpdateLoad(src) end end) or "") end
+    elseif input.pressed("U") and t.k.combine then G.UnloadCombine(t) end
     if input.pressed("V") then vehicles.cam.fp = not vehicles.cam.fp end
     if input.pressed("T") and (t.sink or 0) > 0.12 then dealer.Tow()
     elseif input.pressed("T") and t.k.fuelCap and (t.fuel or 1) <= 0 then town.Rescue(t) end
-    if input.pressed("F") and t.k.fuelCap and town.NearPump(t) then
+    if input.pressed("F") and t.k.fuelCap and build.NearTank(t) and math.abs(t.v) < 0.5 then build.Refuel(t)
+    elseif input.pressed("F") and t.k.fuelCap and town.NearPump(t) then
         if math.abs(t.v) > 0.5 then log("Nejdřív u stojanu zastav.") else town.Refuel(t) end
     end
 end
@@ -1376,8 +1674,12 @@ function on_update(dt)
     coop.HandleKeys(typing)
     if not typing then
         if input.pressed("Escape") then
-            if npc.IsOpen() then npc.Close()
+            if story.IsOpen() then story.Close()
+            elseif build.placing then build.CancelPlace()
+            elseif build.IsOpen() then build.Close()
+            elseif npc.IsOpen() then npc.Close()
             elseif town.IsOpen() then town.Close()
+            elseif rail.IsOpen() then rail.Close()
             elseif shop.open then shop.open = false
             elseif bank.open then bank.open = false
             elseif dealer.open then dealer.open = false
@@ -1390,6 +1692,12 @@ function on_update(dt)
             if input.pressed("I") or input.pressed("Tab") then inventory.Toggle() end
             if input.pressed("M") then hud.mapOpen = not hud.mapOpen end
             if input.pressed("O") then options.Toggle() end
+            if not overlay() or build.open then
+                if input.pressed("B") then build.open = not build.open; build.CancelPlace() end
+            end
+            if not overlay() or story.open then
+                if input.pressed("J") then story.open = not story.open end
+            end
         end
     end
     local free = not overlay()
@@ -1404,7 +1712,7 @@ function on_update(dt)
             local _, fn = interaction()
             if fn then fn() end
         end
-        useItem(dt)
+        if build.placing then build.UpdatePlace(input.pressed) else useItem(dt) end
     end
     updateHeld()
     -- klouzání: mokrá tráva po dešti, bláto u řeky a na polních cestách
@@ -1443,6 +1751,13 @@ function on_update(dt)
         town.Update(dt, tod, px, pz)
     end
     crops.Update(dt)
+    rail.Update(dt, tod)
+    G.storyT = (G.storyT or 0) - dt
+    if G.storyT <= 0 then G.storyT = 1.0; story.Update(G.StoryCtx()) end
+end
+
+function G.StoryCtx()
+    return { build = build, rail = rail, crops = crops, farm = farm, money = G.money, day = G.day }
 end
 
 
@@ -1513,6 +1828,10 @@ function on_gui()
                 prompt = string.format("[F] Natankovat %.0f l nafty za %s", l, items.Money(c))
             elseif (t.sink or 0) > 0.12 then prompt = string.format("Uvízl jsi v blátě – vytáhni ho traktorem na laně, nebo [T] odtah za %s", items.Money(dealer.TOW_PRICE))
             elseif vehicles.NearHitch(t) then prompt = "[H] Zapojit: " .. vehicles.NearHitch(t).k.name
+            elseif t.k.fuelCap and build.NearTank(t) and math.abs(t.v) < 0.5 then
+                prompt = string.format("[F] Natankovat z vlastní nádrže (%.0f l)", build.diesel)
+            elseif build.NearIntake(t) then prompt = string.format("[U] Vysypat %.0f kg obilí do vlastního skladu", build.NearIntake(t).grain or 0)
+            elseif rail.NearIntake(t) then prompt = string.format("[U] Vysypat %.0f kg obilí do sila", rail.NearIntake(t).grain or 0)
             elseif t.k.combine and (t.grain or 0) > 1 and vehicles.UnloadTarget(t) then prompt = "[U] Přesypat obilí na " .. vehicles.UnloadTarget(t).k.name:lower()
             elseif t.k.combine and (t.grain or 0) > 1 and G.NearShop(t) then prompt = "[U] Prodat obilí výkupně"
             elseif t.k.combine and not t.lowered and crops.At(t.x, t.z) then prompt = "[L] Spustit lištu"
@@ -1551,6 +1870,19 @@ function on_gui()
     town.DrawLabels()
     town.DrawMarket(G.day, e.time_of_day or 12)
     town.DrawCafe()
+    rail.DrawLabels()
+    rail.Draw(G.day, e.time_of_day or 12)
+    build.DrawLabels()
+    build.Draw(G.day, rail, europe)
+    build.DrawPlace()
+    if not overlay() and not vehicles.driving then
+        local line = story.HudLine(G.StoryCtx())
+        if line then
+            local sw = ui.screen()
+            ui.text(sw / 2, 18, line, { align = "center", size = 21, color = "#f1e3b0", shadow = true })
+        end
+    end
+    story.Draw(G.StoryCtx())
     bank.Draw()
     dealer.Draw()
     coop.DrawLabels()

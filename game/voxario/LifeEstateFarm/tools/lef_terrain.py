@@ -126,6 +126,21 @@ def town_buildings():
 LAYOUT["buildings"] += town_buildings()
 LAYOUT["town"] = {"name": "Kamenice", "rect": TOWN_RECT, "center": [880.0, 100.0]}
 
+# ------------------------------------------------------------------ etapa 10: železnice, nádraží, silo
+# hlavní trať v ose z = 440 přes celou mapu (most přes řeku), vlečka k silu severně od trati
+RAIL = {"z": 440.0, "x0": -2040.0, "x1": 2040.0, "siding": [930.0, 1090.0, 447.5]}
+LAYOUT["rail"] = RAIL
+LAYOUT["buildings"] += [
+    {"id": "nadrazi", "model": "Models/rail/station.glb", "x": 880.0, "z": 424.0, "yaw": 0.0, "r": 14.0,
+     "name": "Nádraží Kamenice"},
+    {"id": "silo", "model": "Models/rail/silo.glb", "x": 1010.0, "z": 470.0, "yaw": 180.0, "r": 18.0,
+     "name": "Silo Agro Kamenice"},
+]
+LAYOUT["tracks"] += [
+    [[880.0, 182.0], [880.0, 300.0], [880.0, 414.0]],
+    [[880.0, 414.0], [960.0, 416.0], [1010.0, 430.0], [1010.0, 452.0]],
+]
+
 
 def seg_dist(px, pz, pts):
     """Vzdálenost bodů mřížky od lomené čáry."""
@@ -203,6 +218,24 @@ def main():
     tc = h[np.abs(c - 100.0).argmin(), np.abs(c - 880.0).argmin()]
     kt = smooth(0.0, 70.0, dtown)
     h = h * kt + tc * (1 - kt)
+    # železnice: násep s plynulým sklonem (podélný profil = vyhlazený terén), přes řeku most (koryto zůstane)
+    rz = RAIL["z"]
+    row = int(np.abs(c - rz).argmin())
+    prof = h[row].astype(np.float64).copy()
+    river_row = driver[row]
+    ok = river_row > w + 30.0
+    xs = np.arange(RES)
+    prof = np.interp(xs, xs[ok], prof[ok])
+    ker = np.ones(151) / 151.0          # ~300 m
+    prof = np.convolve(np.pad(prof, 75, mode="edge"), ker, mode="valid")
+    prof = np.maximum(prof, 0.6)        # nad nivou řeky
+    dr = np.abs(pz - rz)
+    sx0, sx1, sz = RAIL["siding"]
+    dr = np.minimum(dr, np.where((px > sx0 - 40) & (px < sx1 + 40), np.abs(pz - sz), 1e9))
+    kr = smooth(5.0, 26.0, dr)
+    bridge = 1 - smooth(w + 1.0, w + 12.0, driver)      # v korytě řeky násep není (most)
+    kr = np.maximum(kr, bridge)
+    h = h * kr + prof[None, :].astype(np.float32) * (1 - kr)
     # dvůr přesně rovný (budovy stojí na terénu)
     dyard = rect_dist(px, pz, L["yard"])
     h = h * smooth(0.0, 25.0, dyard)
@@ -227,6 +260,10 @@ def main():
     gravel = np.maximum(gravel, (1 - smooth(4.0, 7.0, droad)) * 0.6)
     gravel = np.maximum(gravel, (1 - smooth(0.0, 3.0, dtown)) * 0.9)
     mud = np.maximum(1 - smooth(1.0, 2.6, dtrack + noise * 1.5), (1 - smooth(w, w + 6.0, driver)))
+    # štěrkové lože trati
+    sx0, sx1, sz = RAIL["siding"]
+    drail = np.minimum(np.abs(pz - RAIL["z"]), np.where((px > sx0 - 30) & (px < sx1 + 30), np.abs(pz - sz), 1e9))
+    gravel = np.maximum(gravel, 1 - smooth(2.6, 4.2, drail))
     mud = np.maximum(mud, smooth(0.62, 0.8, fbm(px, pz, 60.0, 3, 33)) * 0.5 * smooth(150, 300, dfarm))
     field = 1 - smooth(0.0, 3.0 + noise * 3, dfield)
     grass = np.ones_like(px)
@@ -261,6 +298,8 @@ def main():
                 return False
         t = TOWN_RECT
         if t[0] - 25 < x < t[2] + 25 and t[1] - 25 < z < t[3] + 25:
+            return False
+        if abs(z - RAIL["z"]) < 16 or (840 < x < 1110 and 400 < z < 500):
             return False
         return True
 
