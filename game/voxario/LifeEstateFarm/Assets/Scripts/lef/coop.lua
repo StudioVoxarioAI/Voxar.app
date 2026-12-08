@@ -16,7 +16,8 @@ local crops = require("lef.crops")
 local M = { role = nil, port = 27016, players = {}, chat = {}, chatOpen = false, chatText = "", addr = "", status = nil,
             cuts = {}, sendT = 0, stateT = 0, swathT = 0, animT = 0, me = 0 }
 local GAME = "life-estate-farm"
-local VERSION = 1
+-- verze protokolu: zvýšit při každé změně stavu, který se posílá spoluhráči (etapa 14–17: půda, sláma, mléčnice, sad)
+local VERSION = 2
 local sin, cos, rad, sqrt, exp, max, min, floor = math.sin, math.cos, math.rad, math.sqrt, math.exp, math.max, math.min, math.floor
 local G, api
 
@@ -30,6 +31,7 @@ function M.IsHost() return M.role == "host" end
 
 -- ------------------------------------------------------------------ odesílání
 local applying = false          -- právě aplikujeme zprávu z jiného počítače: háčky nic neposílají
+local onAct                     -- žádosti spoluhráče (stánek, mléčnice, sad) – definováno níže
 local function send(msg, peer, except)
     if not M.Active() then return end
     lan.send(msg, peer, except)
@@ -360,6 +362,8 @@ local function hostMessage(from, m)
         applyShared(m, from)
         applying = false
         relay(m, from)
+    elseif m.t == "act" then
+        onAct(from, m)
     elseif m.t == "crw" then
         if m.w == "plough" or m.w == "sow" or m.w == "harvest" or m.w == "spread" then   -- lis jen u hostitele (balíky)
             crops.Work(m.w, tonumber(m.x) or 0, tonumber(m.z) or 0, tonumber(m.fx) or 0, tonumber(m.fz) or 1,
@@ -392,6 +396,65 @@ local function hostMessage(from, m)
         end
         M.stateT = 0
     end
+end
+
+-- ------------------------------------------------------------------ akce spoluhráče u stánku, mléčnice a sadu
+-- spoluhráč nemá vlastní stav stánku ani sadu: pošle žádost a hostitel ji provede na pravém statku
+function M.Act(a, data)
+    if M.role ~= "client" then return false end
+    local m = data or {}
+    m.t, m.a = "act", a
+    send(m)
+    return true
+end
+
+onAct = function(from, m)
+    local who = M.players[from] and M.players[from].name or "Spoluhráč"
+    local reply = { t = "actret", a = m.a }
+    if m.a == "stall" then
+        local dairy = require("lef.dairy")
+        local back, parts = {}, {}
+        for id, n in pairs(type(m.goods) == "table" and m.goods or {}) do
+            n = tonumber(n) or 0
+            local cap = dairy.STALL_MAX[id]
+            if cap and n > 0 then
+                local put = min(n, max(0, cap - (dairy.stall[id] or 0)))
+                if id == "egg" then put = floor(put) end
+                dairy.stall[id] = (dairy.stall[id] or 0) + put
+                if n - put > 0.001 then back[id] = n - put end
+                if put > 0.001 then parts[#parts + 1] = items.Name(id):lower() end
+            elseif n > 0 then back[id] = n end
+        end
+        dairy.UpdateStall()
+        reply.goods = back
+        reply.msg = #parts > 0 and "Zboží je na pultu stánku u silnice." or "Na pultu už není místo – zboží ti zůstalo."
+        if #parts > 0 then log(who .. " vyložil(a) na pult stánku: " .. table.concat(parts, ", ") .. ".", "#cfe3b8") end
+    elseif m.a == "milk" then
+        local got = 0
+        for _, id in ipairs({ "milk", "goat_milk" }) do
+            local n = max(0, tonumber(m[id]) or 0)
+            if n > 0 then
+                local rest = inventory.Add(id, n) or 0
+                if rest > 0.001 then reply.goods = reply.goods or {}; reply.goods[id] = rest end
+                got = got + n - rest
+            end
+        end
+        reply.msg = got > 0.001 and string.format("Hostitel převzal %.1f l mléka do mléčnice.", got) or "Hostitel už nemá kam mléko uložit."
+        if got > 0.001 then log(string.format("%s přinesl(a) %.1f l mléka do mléčnice.", who, got), "#cfe3b8") end
+    elseif m.a == "pick" then
+        local orchard = require("lef.orchard")
+        local work = orchard.workFn
+        orchard.workFn = nil
+        local got = orchard.Pick()
+        orchard.workFn = work
+        reply.msg = got > 0 and string.format("Očesal(a) jsi %.0f kg ovoce do beden v moštárně.", got) or
+            "Na stromech teď nic není, nebo jsou bedny v moštárně plné."
+        if got > 0 then log(string.format("%s očesal(a) %.0f kg ovoce.", who, got), "#cfe3b8") end
+    else
+        return
+    end
+    send(reply, from)
+    M.stateT = 0
 end
 
 -- ------------------------------------------------------------------ klient
@@ -479,6 +542,9 @@ local function clientMessage(m)
             local s = farm.SwathByUid(e[1])
             if s then s.kg, s.dry, s.wet = e[2], e[3], e[4]; farm.ColorSwath(s) end
         end
+    elseif m.t == "actret" then
+        for id, n in pairs(type(m.goods) == "table" and m.goods or {}) do inventory.Add(id, tonumber(n) or 0) end
+        if m.msg then log(m.msg, "#cfe3b8") end
     elseif m.t == "sleep" then
         farm.Advance(m.hours or 0, _G.world.weather())
         _G.world.environment({ time_of_day = m.tod or 6 })

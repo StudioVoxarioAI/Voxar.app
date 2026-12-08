@@ -278,6 +278,11 @@ function G.StartGame(char, snap)
         straw.Deserialize(data.straw)
         dairy.Deserialize(data.dairy)
         orchard.Deserialize(data.orchard)
+        -- uložení ze starší verze: nové části statku dostanou výchozí stav, hráč se to dozví
+        if data.soil == nil or data.straw == nil or data.dairy == nil or data.orchard == nil then
+            G.upgraded = true
+            log("Hra je aktualizovaná – tvůj statek zůstal. Nově: hnojiště, sláma a balíky, stánek u silnice a plány mléčnice a sadu.", "#e9c46a")
+        end
         _G.world.environment({ time_of_day = data.tod or 8 })
         _G.world.weather({ snow_cover = tonumber(data.snow) or 0 })
         if data.fp and not player.cam.fp then player.ToggleView() end
@@ -664,6 +669,11 @@ local function Selftest()
                 timer.sleep(2.0); shot("60-coop-host")
                 G.noLook, G.freeCam = false, false
             end
+            -- spoluhráč vyloží vejce na stánek a odevzdá mléko do mléčnice
+            local milk0 = inventory.Count("milk")
+            local okAct = wait(function() return (dairy.stall.egg or 0) >= 6 and inventory.Count("milk") >= milk0 + 4.9 end, 300)
+            game.log(string.format("SELFTEST coop host: zboží od spoluhráče: %s (vejce na pultu %.0f, mléko %.1f l)", tostring(okAct),
+                dairy.stall.egg or 0, inventory.Count("milk")))
             coop.Say("vítej na statku")
             wait(function() for _ in pairs(coop.players) do return false end return true end, 300)
             game.log("SELFTEST coop host: spoluhráč odešel, hotovo")
@@ -694,6 +704,14 @@ local function Selftest()
         farm.SpawnSwath(mx - 3, mz, 90, 4, 0, 0)
         farm.MowStrip(mx, mz + 4, 1, 0, 3, 90)
         player.Teleport(mx + 1.5, mz - 1.5, 200)
+        -- stánek u silnice a mléčnice: spoluhráč použije stejné [E] akce jako ve hře
+        inventory.Add("egg", 6)
+        local _, putFn = dairy.Interaction(dairy.STALL.x, dairy.STALL.z, true, G.AbsHours())
+        if putFn then putFn() end
+        inventory.Add("milk", 5)
+        coop.Act("milk", { milk = 5 }); inventory.Remove("milk", 5)
+        local gone = wait(function() return inventory.Count("egg") < 0.5 and inventory.Count("milk") < 0.05 end, 30)
+        game.log("SELFTEST coop klient: zboží předáno = " .. tostring(putFn ~= nil and gone))
         wait(function() return #coop.chat > 1 end, 120)
         game.log("SELFTEST coop klient: odpověď hostitele = " .. tostring(coop.chat[#coop.chat].text))
         if host then
@@ -987,6 +1005,44 @@ local function Selftest()
         game.log(string.format("SELFTEST kronika po načtení: %s", tostring(goals.stats.earned == st.earned and
             goals.stats.harvestKg == st.harvest and goals.year == st.year and n == st.n)))
         settings.set("lef.save.selftest", nil)
+        game.log("SELFTEST hotovo")
+        game.quit()
+        return
+    end
+    -- aktualizace: uložení z LEF 0.7.0 (tests/saves/lef_0.7.0.json) se musí načíst bez mazání světa (VOXARIO_SELFTEST_ONLY=upgrade)
+    if only == "upgrade" then
+        local raw = settings.get("lef.save.upgrade")
+        game.log("SELFTEST staré uložení nalezeno: " .. tostring(raw ~= nil))
+        local char = { id = "upgrade", name = "Petr Starý", gender = "m", outfit = "work", height = 1.0, city = "praha" }
+        G.StartGame(char)
+        G.noLook, G.freeCam = true, true
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(2.0)
+        game.log("SELFTEST starý den a peníze: " .. tostring(G.day == 7 and math.abs(G.money - 4321.5) < 0.01) .. " (den " .. tostring(G.day) .. ", " .. tostring(G.money) .. ")")
+        game.log("SELFTEST starý inventář: " .. tostring(inventory.Count("milk") == 12 and inventory.Count("egg") == 9))
+        game.log("SELFTEST oznámení o aktualizaci: " .. tostring(G.upgraded == true))
+        game.log("SELFTEST nové části ve výchozím stavu: " .. tostring(straw.stack > 0 and soil.START ~= nil and not build.Built("dairy") and not build.Built("orchard")))
+        local fh = world.buildings.farmhouse
+        do
+            local x, z = world.ToWorld("farmhouse", -3, 19)
+            local tx, tz = world.ToWorld("farmhouse", -1, 0)
+            lookFrom(x, fh.y + 3.2, z, tx, fh.y + 3.0, tz)
+        end
+        timer.sleep(1.0); shot("191-aktualizace")
+        -- běžný chod po aktualizaci: nový den, stánek, uložení a znovunačtení ve novém formátu
+        local okDay = pcall(newDay)
+        game.log("SELFTEST nový den po aktualizaci: " .. tostring(okDay))
+        G.Save()
+        G.ToMenu()
+        timer.sleep(1.0)
+        G.upgraded = nil
+        G.StartGame(char)
+        G.noLook, G.freeCam = true, true
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(1.0)
+        local nd = settings.get("lef.save.upgrade")
+        game.log("SELFTEST nový formát uložen: " .. tostring(type(nd) == "table" and nd.orchard ~= nil and nd.dairy ~= nil and nd.straw ~= nil))
+        game.log("SELFTEST po znovunačtení bez oznámení: " .. tostring(G.upgraded ~= true and inventory.Count("milk") == 12))
         game.log("SELFTEST hotovo")
         game.quit()
         return

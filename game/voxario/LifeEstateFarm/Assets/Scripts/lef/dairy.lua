@@ -255,14 +255,35 @@ end
 -- [E] pěšky: stánek a dveře mléčnice
 function M.Interaction(px, pz, client, now)
     if M.NearStall(px, pz) then
-        if client then return "Farmářský stánek (spravuje hostitel)", nil end
+        if client then
+            local any = false
+            for _, g in ipairs(M.STALL_GOODS) do if inventory.Count(g) > 0.001 then any = true end end
+            if not any then return "Farmářský stánek – nemáš u sebe nic na prodej (pokladničku spravuje hostitel)", nil end
+            return "[E] Vyložit své zboží na pult stánku (tržba jde do společné pokladny)", function()
+                local goods = {}
+                for _, g in ipairs(M.STALL_GOODS) do
+                    local n = inventory.Count(g)
+                    if g == "egg" then n = floor(n) end
+                    if n > 0.001 then inventory.Remove(g, n); goods[g] = n end
+                end
+                require("lef.coop").Act("stall", { goods = goods })
+            end
+        end
         return string.format("[E] Farmářský stánek – na pultu %s, v pokladničce %s", M.StallText(), items.Money(M.cash)),
             function() M.open = true; M.tab = "stall" end
     end
     if M.HasDairy() then
         local x, z = build().DoorPoint("dairy")
         if x and (px - x) ^ 2 + (pz - z) ^ 2 < 2.6 * 2.6 then
-            if client then return "Mléčnice (spravuje hostitel)", nil end
+            if client then
+                local milk, goat = inventory.Count("milk"), inventory.Count("goat_milk")
+                if milk + goat < 0.05 then return "Mléčnice – přines mléko, zpracuje ho hostitel", nil end
+                return string.format("[E] Odevzdat %.1f l mléka do mléčnice (zpracuje hostitel)", milk + goat), function()
+                    if milk > 0 then inventory.Remove("milk", milk) end
+                    if goat > 0 then inventory.Remove("goat_milk", goat) end
+                    require("lef.coop").Act("milk", { milk = milk, goat_milk = goat })
+                end
+            end
             local r = M.ReadyCount(now or 0)
             return r > 0 and string.format("[E] Mléčnice – hotové várky: %d", r) or "[E] Mléčnice – zpracování mléka",
                 function() M.open = true; M.tab = "dairy" end

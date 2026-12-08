@@ -231,7 +231,11 @@ function M.Interaction(px, pz, client, now)
     end
     if M.InOrchard(px, pz) then
         local total = M.fruit.apple + M.fruit.plum
-        if client then return string.format("Ovocný sad – na stromech %.0f kg (češe hostitel)", total), nil end
+        if client then
+            local month = (seasons.Date(require("lef.crops").day or 1))
+            if month < 7 or month > 10 then return "Ovocný sad – teď není sezóna (švestky od července, jablka od srpna)", nil end
+            return "[E] Pomoct očesat sad – ovoce půjde do beden v moštárně", function() require("lef.coop").Act("pick") end
+        end
         if total >= 1 then
             return string.format("[E] Očesat sad – %.0f kg ovoce (asi %.1f h práce)", total,
                 min(total, M.CRATE_MAX - M.crate.apple - M.crate.plum) / M.PICK_PER_H), M.Pick
