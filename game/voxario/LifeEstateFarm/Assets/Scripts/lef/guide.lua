@@ -118,7 +118,7 @@ end
 
 -- uvítací karta: o co ve hře jde a první kroky
 local FIRST = {
-    "Přečti si dopis od notáře a dědy – deník otevřeš klávesou J.",
+    "Po zavření tohoto okna si přečti dopis od notáře a dědy – deník otevřeš klávesou J.",
     "Nahoře uprostřed vidíš aktuální úkol příběhu.",
     "Peníze vyděláš senem: vezmi kosu (1), na louce drž levé tlačítko a seč.",
     "Seno nabereš vidlemi (2) a odvezeš na kolečku do stodoly nebo do obchodu.",

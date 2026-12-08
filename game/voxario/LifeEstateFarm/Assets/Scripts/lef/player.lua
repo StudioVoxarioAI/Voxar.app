@@ -36,7 +36,7 @@ function M.Create(a, x, z, yaw)
     M.cam.x = nil
     M.anim = nil
     M.footOffset = nil
-    M.Play("Idle")
+    M.Play("Farm_Idle")
 end
 
 function M.Destroy()
@@ -131,10 +131,22 @@ function M.Update(dt, opts)
     entity.set_rotation(M.view, 0, M.facing, 0)
     if M.actionT and game.time() < M.actionT then return end
     M.actionT = nil
-    if M.speed > 4.8 then M.Play("Running_B"); anim.speed(M.view, max(0.6, min(1.6, M.speed / 7.0)))
-    elseif M.speed > 2.4 then M.Play("Running_A"); anim.speed(M.view, max(0.6, min(1.6, M.speed / 4.6)))
-    elseif M.speed > 0.3 then M.Play(opts.carry and "Walking_C" or "Walking_A"); anim.speed(M.view, max(0.5, min(1.8, M.speed / 1.5)))
-    else M.Play("Idle"); anim.speed(M.view, 1) end
+    M.Locomotion(M.view, M.speed, opts.carry, M.hold)
+end
+
+-- chůze/běh/stání podle rychlosti; klipy Farm_* jsou spočítané z kostry (tools/lef_people_anim.py)
+-- a rychlost přehrávání odpovídá délce kroku, takže nohy neklouzou
+M.NATURAL_WALK, M.NATURAL_RUN = 0.60, 1.63   -- m/s na metr výšky postavy
+function M.LocoClip(speed, carry, hold)
+    if speed > 2.2 then return "Farm_Run", M.NATURAL_RUN end
+    if speed > 0.3 then return carry and "Farm_Carry" or (hold and "Farm_HoldWalk" or "Farm_Walk"), M.NATURAL_WALK end
+    return hold and "Farm_Hold" or "Farm_Idle", nil
+end
+function M.Locomotion(view, speed, carry, hold)
+    local clip, nat = M.LocoClip(speed, carry, hold)
+    local _, h = M.ModelFor(M.appearance or {})
+    if view == M.view then M.Play(clip) end
+    if nat then anim.speed(view, max(0.5, min(2.3, speed / (nat * h)))) else anim.speed(view, 1) end
 end
 
 -- výška očí (první osoba): z kosti hlavy, jinak z výšky postavy

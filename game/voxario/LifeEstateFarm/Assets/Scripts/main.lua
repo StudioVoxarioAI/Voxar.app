@@ -151,19 +151,51 @@ local function newDay(n)
 end
 
 -- ------------------------------------------------------------------ nářadí v ruce
+-- uchycení nástroje v pravé ruce (kost handslot.r). Kosa a vidle mají úchop spočítaný s animacemi postavy
+-- (lef/grips.lua): "hold" = nesení svisle u boku, "work" = při sečení / nabírání. Ostatní věci jen v dlani.
+local GRIPS = require("lef.grips")
+G.GRIP_TOOLS = { scythe = true, pitchfork = true }
+function G.GripFor(model, id, mode)
+    local m = model and GRIPS[model]
+    local g = m and m[id]
+    if not g then return nil end
+    return g[mode or "hold"] or g.hold, g.scale
+end
+-- nástroj se spawnuje bez fit (fit by posunul počátek modelu ke spodku a úchop by neseděl)
+function G.SpawnHeld(id, d)
+    if G.GRIP_TOOLS[id] then return _G.world.spawn(d.model, 0, 0, 0, { name = d.name }) end
+    return _G.world.spawn(d.model, 0, 0, 0, { fit = d.fit, name = d.name })
+end
+function G.HoldTool(tool, view, id, mode, model)
+    entity.attach(tool, view, "handslot.r")
+    local g, scale = G.GripFor(model or player.ModelFor(player.appearance or {}), id, mode)
+    if g then
+        entity.set_position(tool, g.pos[1], g.pos[2], g.pos[3])
+        entity.set_rotation(tool, g.rot[1], g.rot[2], g.rot[3])
+        entity.set_scale(tool, scale, scale, scale)
+    else
+        entity.set_position(tool, 0, 0, 0)
+        entity.set_rotation(tool, 0, 90, 75)
+    end
+end
+-- přepnutí úchopu hráčova nástroje (nesení / práce)
+function G.SetGrip(mode)
+    if not G.held or G.heldMode == mode then return end
+    G.heldMode = mode
+    G.HoldTool(G.held, player.view, G.heldId, mode)
+end
+
 local function updateHeld()
     local id = inventory.Selected()
     local d = id and items.Defs[id]
     local want = d and d.model or nil
+    player.hold = G.GRIP_TOOLS[id] and want ~= nil or false
     if want == G.heldModel then return end
     if G.held then entity.destroy(G.held); G.held = nil end
-    G.heldModel = want
+    G.heldModel, G.heldId, G.heldMode = want, id, "hold"
     if want and player.view then
-        G.held = _G.world.spawn(want, 0, 0, 0, { fit = d.fit, name = d.name })
-        entity.attach(G.held, player.view, "handslot.r")
-        entity.set_position(G.held, 0, 0, 0)
-        -- násada podél předloktí, kov nahoře před tělem
-        entity.set_rotation(G.held, 0, 90, 75)
+        G.held = G.SpawnHeld(id, d)
+        G.HoldTool(G.held, player.view, id, "hold")
     end
 end
 
@@ -216,7 +248,7 @@ local function spawnShopkeeper()
     if G.keeper then entity.destroy(G.keeper) end
     local x, z, b = world.ToWorld("shop", -2.6, 0.55)
     G.keeper = _G.world.spawn("Models/people/woman_casual.glb", x, b.y + 0.15, z, { fit = 1.66, yaw = b.yaw, name = "Prodavačka Marta" })
-    anim.play(G.keeper, "Idle", 0, true)
+    anim.play(G.keeper, "Farm_Idle", 0, true)
 end
 
 function G.StartGame(char, snap)
@@ -483,9 +515,10 @@ local function useItem(dt)
             G.working = true
             swingT = swingT - dt
             if swingT <= 0 then
-                swingT = 1.15
-                player.Action("2H_Melee_Attack_Slice", 1.1, 0.75)
-                timer.after(0.45, function()
+                swingT = 1.6
+                G.SetGrip("work")
+                player.Action("Farm_Mow", 1.6, 1.0)
+                timer.after(0.55, function()
                     local kg, onMeadow, why = farm.Swing()
                     if why == "snow" then
                         if not G.warnedSnow then G.warnedSnow = true; log("Pod sněhem se sekat nedá. Počkej na jaro.", "#cfe3b8") end
@@ -498,10 +531,13 @@ local function useItem(dt)
         else
             if swingT > 0 then farm.Flush(player.facing - 90) end
             swingT = 0
+            if not player.actionT then G.SetGrip("hold") end
         end
     elseif id == "pitchfork" then
-        if input.pressed("Mouse1") then
-            player.Action("2H_Melee_Attack_Stab", 0.9, 0.9)
+        if not player.actionT then G.SetGrip("hold") end
+        if input.pressed("Mouse1") and not player.actionT then
+            G.SetGrip("work")
+            player.Action("Farm_Fork", 1.5, 1.0)
             local ok, msg = farm.Fork()
             log(msg, ok and "#cfe3b8" or "#ffb27a")
         end
@@ -1004,6 +1040,99 @@ local function Selftest()
         for _ in pairs(goals.unlocked) do n = n + 1 end
         game.log(string.format("SELFTEST kronika po načtení: %s", tostring(goals.stats.earned == st.earned and
             goals.stats.harvestKg == st.harvest and goals.year == st.year and n == st.n)))
+        settings.set("lef.save.selftest", nil)
+        game.log("SELFTEST hotovo")
+        game.quit()
+        return
+    end
+    -- postavy zblízka: muž a žena (pracovní i volné oblečení), klid, chůze po fázích, kosa v ruce a sekání (VOXARIO_SELFTEST_ONLY=people)
+    if only == "people" then
+        settings.set("lef.save.selftest", nil)
+        local char = { id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" }
+        G.StartGame(char)
+        G.noLook, G.freeCam, G.noHud = true, true, true
+        _G.world.environment({ time_of_day = 10.5 })
+        _G.world.weather({ rain = 0, clouds = 0.2, snow_cover = 0, wetness = 0 })
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(1.5)
+        local px, _, pz = player.Pos()
+        if player.view then entity.set_visible(player.view, false) end
+        local list = { { "m", "work" }, { "m", "casual" }, { "f", "work" }, { "f", "casual" } }
+        local ids, held, models = {}, nil, {}
+        local bx, bz = px + 6, pz + 6
+        for i, v in ipairs(list) do
+            local model, h = player.ModelFor({ gender = v[1], outfit = v[2], height = 1.0 })
+            local x = bx + (i - 1) * 1.6
+            ids[i] = _G.world.spawn(model, x, world.Ground(x, bz), bz, { fit = h, yaw = 180, name = "Postava" .. i })
+            models[i] = model
+            anim.play(ids[i], "Farm_Idle", 0, true)
+        end
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(1.0)
+        local cy = world.Ground(bx, bz)
+        local mid = bx + 2.4
+        lookFrom(mid, cy + 1.3, bz - 5.2, mid, cy + 1.0, bz)
+        timer.sleep(0.8); shot("201-postavy-zepredu")
+        -- každá postava zvlášť zblízka (ostatní skryté), aby nic nezakrývalo
+        local function solo(i)
+            for j = 1, 4 do entity.set_visible(ids[j], j == i) end
+            if held then for j = 1, 4 do if held[j] then entity.set_visible(held[j], j == i) end end end
+        end
+        local function px_(i) return bx + (i - 1) * 1.6 end
+        for i = 1, 4 do
+            solo(i)
+            local x = px_(i)
+            lookFrom(x + 2.6, cy + 1.1, bz, x, cy + 0.95, bz)
+            timer.sleep(0.5); shot(string.format("202-bok-%d", i))
+            lookFrom(x - 1.2, cy + 1.3, bz + 1.0, x, cy + 1.1, bz)
+            timer.sleep(0.5); shot(string.format("203-detail-%d", i))
+        end
+        -- chůze: fáze kroku (klip zastavený v 6 časech), z boku zblízka
+        local walk = "Farm_Walk"
+        for i = 1, 4 do anim.play(ids[i], walk, 0, true); anim.speed(ids[i], 0) end
+        local len = anim.length(ids[1], walk) or 1.0
+        for _, i in ipairs({ 1, 3 }) do
+            solo(i)
+            local x = px_(i)
+            for k = 0, 5 do
+                anim.seek(ids[i], len * k / 6)
+                lookFrom(x + 3.0, cy + 1.0, bz, x, cy + 0.9, bz)
+                timer.sleep(0.35); shot(string.format("204-chuze-%d-%d", i, k))
+            end
+        end
+        -- kosa v ruce (stejně jako ve hře: kost handslot.r) – klid, sekání
+        local d = items.Defs.scythe
+        held = {}
+        for i = 1, 4 do
+            held[i] = G.SpawnHeld("scythe", d)
+            G.HoldTool(held[i], ids[i], "scythe", "hold", models[i])
+            anim.play(ids[i], "Farm_Hold", 0, true); anim.speed(ids[i], 1)
+        end
+        timer.sleep(1.0)
+        for _, i in ipairs({ 1, 3 }) do
+            solo(i)
+            local x = px_(i)
+            lookFrom(x + 2.2, cy + 1.6, bz - 2.2, x, cy + 0.9, bz)
+            timer.sleep(0.6); shot(string.format("205-kosa-klid-%d", i))
+            lookFrom(x + 3.2, cy + 1.2, bz, x, cy + 0.9, bz)
+            timer.sleep(0.6); shot(string.format("206-kosa-z-boku-%d", i))
+        end
+        local mow = "Farm_Mow"
+        for i = 1, 4 do G.HoldTool(held[i], ids[i], "scythe", "work", models[i]); anim.play(ids[i], mow, 0, true); anim.speed(ids[i], 0) end
+        local sl = anim.length(ids[1], mow) or 1.0
+        solo(1)
+        for k = 0, 3 do
+            anim.seek(ids[1], sl * k / 4)
+            lookFrom(px_(1) + 2.4, cy + 1.7, bz - 2.4, px_(1), cy + 0.8, bz)
+            timer.sleep(0.4); shot(string.format("207-seceni-%d", k))
+        end
+        -- pořadí dialogů po založení postavy: nejdřív průvodce, dopis až po jeho zavření
+        guide.welcome = true; story.popup, story.queue = "notar", { "deda" }
+        timer.sleep(0.5); shot("208-pruvodce-prvni")
+        guide.Close(); timer.sleep(0.5); shot("209-dopis-po-pruvodci")
+        game.log("SELFTEST dialogy po sobě: " .. tostring(story.popup == "notar" and not guide.welcome))
+        story.popup, story.queue = nil, nil
+        game.log("SELFTEST postavy: true")
         settings.set("lef.save.selftest", nil)
         game.log("SELFTEST hotovo")
         game.quit()
@@ -2147,7 +2276,8 @@ local function Selftest()
     shot("14-hrac-louka-kosa")
     for i = 1, 26 do
         player.facing = 180
-        player.Action("2H_Melee_Attack_Slice", 1.1, 0.75)
+        G.SetGrip("work")
+        player.Action("Farm_Mow", 1.6, 1.0)
         farm.Swing()
         local x, _, z = player.Pos()
         player.Teleport(x, z - 1.1, 180)
@@ -2748,7 +2878,8 @@ function on_gui()
             ui.text(sw / 2, 18, line, { align = "center", size = 21, color = "#f1e3b0", shadow = true })
         end
     end
-    story.Draw(G.StoryCtx())
+    -- po startu nejdřív úvodní průvodce, dopisy (notář, děda) až po jeho zavření – okna se nepřekrývají
+    if not guide.welcome then story.Draw(G.StoryCtx()) end
     if not overlay() then guide.DrawTip() end
     guide.Draw(G.char and G.char.name)
     if not overlay() then goals.DrawToast() end

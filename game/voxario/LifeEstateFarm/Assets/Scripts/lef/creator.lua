@@ -2,6 +2,14 @@
 -- (settings "lef.characters") a dají se znovu použít – každá má vlastní uloženou hru (lef.save).
 local player = require("lef.player")
 local M = { screen = "main", sel = 1, a = nil, preview = nil, rot = 180, msg = nil }
+
+-- tlačítko volby: vybraná možnost zvýrazněná barvou
+local function choice(label, selected, w)
+    if selected then ui.style({ button = "#4f7436", button_hover = "#5d8540" }) end
+    local hit = ui.button(label, w, 40)
+    if selected then ui.style({ button = "#2c3a2f", button_hover = "#3d5a2a" }) end
+    return hit
+end
 local KEY = "lef.characters"
 local ACCENT, TEXT, DIM = "#e9c46a", "#f1ede2", "#a9b3a3"
 
@@ -45,7 +53,7 @@ function M.ShowPreview(a, x, z)
     local world = require("lef.world")
     M.px, M.pz = x or M.px or 4, z or M.pz or 16
     M.preview = _G.world.spawn(model, M.px, world.Height(M.px, M.pz), M.pz, { fit = h, yaw = M.rot, name = "Náhled" })
-    anim.play(M.preview, "Idle", 0, true)
+    anim.play(M.preview, "Farm_Idle", 0, true)
     M.previewKey = model .. h
 end
 
@@ -154,14 +162,20 @@ function M.Draw()
         a.name = name
         ui.spacing()
         ui.label("Pohlaví", DIM)
-        if ui.selectable("Muž##g", a.gender == "m") then a.gender = "m"; M.ShowPreview(a) end
+        -- dvě tlačítka vedle sebe (ui.selectable zabírá celou šířku řádku, druhá volba by byla mimo okno)
+        if choice("Muž##g", a.gender == "m", 150) then a.gender = "m"; M.ShowPreview(a) end
         ui.same_line()
-        if ui.selectable("Žena##g", a.gender == "f") then a.gender = "f"; M.ShowPreview(a) end
+        if choice("Žena##g", a.gender == "f", 150) then a.gender = "f"; M.ShowPreview(a) end
         ui.spacing()
         ui.label("Oblečení", DIM)
-        for _, o in ipairs(M.Outfits) do
-            if ui.selectable(o[2] .. "##o" .. o[1], a.outfit == o[1]) then a.outfit = o[1]; M.ShowPreview(a) end
+        local desc
+        for i, o in ipairs(M.Outfits) do
+            if i > 1 then ui.same_line() end
+            local short = o[2]:match("^(.-)%s*%(") or o[2]
+            if choice(short .. "##o" .. o[1], a.outfit == o[1], 200) then a.outfit = o[1]; M.ShowPreview(a) end
+            if a.outfit == o[1] then desc = o[2]:match("%((.-)%)") end
         end
+        if desc then ui.label(desc, DIM) end
         ui.spacing()
         ui.label("Výška postavy", DIM)
         ui.item_width(-1)

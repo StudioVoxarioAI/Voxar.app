@@ -263,11 +263,11 @@ function M.Update(dt, tod, weather, temp, px, pz)
             e.x, e.y, e.z = x, y, z
             entity.set_position(e.id, x, y, z)
             entity.set_rotation(e.id, 0, e.yaw, 0)
-            if state == "walk" then play(e, "Walking_A")
+            if state == "walk" then play(e, "Farm_Walk")
             elseif state == "sit" then play(e, "Sit_Chair_Idle")
             elseif state == "talk" then play(e, (floor(game.time() / 3) % 2 == 0) and "Talking_A" or "Talking_B")
             elseif state == "look" then play(e, "Idle_LookAround")
-            else play(e, "Idle") end
+            else play(e, "Farm_Idle") end
         end
     end
     if M.talk and px then

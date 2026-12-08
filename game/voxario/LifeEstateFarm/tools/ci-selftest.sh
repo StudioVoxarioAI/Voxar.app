@@ -92,6 +92,10 @@ orchard)
     noscript "$L"; done_ok "$L" "Samotest sadu nedoběhl"
     keys "$L" Sad "sad postaven" "zrání" "stromy s plody" "česání" "lis a kotel" "vyzvednutí" "ovoce do inventáře a výkup" \
         "konec sezóny" "ovoce na pultu" "výzvy v sadu" "sad po načtení" ;;
+people)
+    run people 900 1600x900 || fail "Hra skončila s chybou" "$L"
+    noscript "$L"; done_ok "$L" "Samotest postav nedoběhl"
+    keys "$L" Postavy "postavy" ;;
 coop)
     # dvě instance hry na jednom stroji: hostitel a spoluhráč (každý s vlastním HOME)
     tmp="$(mktemp -d)"; mkdir -p "$tmp/h" "$tmp/c"
