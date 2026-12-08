@@ -43,6 +43,8 @@ local TIPS = {
       text = "Další pole koupíš v bance (záložka Pole). Orbu, setí a sklizeň uděláš stroji od prodejce strojů." },
     { id = "soil", cond = function(c) return (c.minSoil or 1) < 0.55 end,
       text = "Půda na tvém poli je vyčerpaná a dává méně. Rozvez na ni hnůj z hnojiště za stodolou (rozmetadlo od prodejce strojů) a střídej plodiny." },
+    { id = "stall", cond = function(c) return (c.milk or 0) + (c.eggs or 0) >= 10 end,
+      text = "Mléko a vejce se dráž prodají ve stánku „Z farmy“ u příjezdové cesty [E]. Z mléka uděláš sýr a máslo v mléčnici – plán koupíš ve výkupně (Stavebniny)." },
     { id = "money", cond = function(c) return c.day >= 3 and c.money < 40 end,
       text = "Dochází peníze? Prodej seno nebo zeleninu, vezmi si zakázku u sousedů, nebo úvěr v bance." },
 }
