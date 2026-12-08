@@ -16,7 +16,7 @@ local KEYS = {
         { "U", "vysypat obilí (kombajn, sklad, silo)" }, { "F", "natankovat (u pumpy nebo vlastní nádrže)" },
         { "T", "odtah z bláta / dovoz nafty" }, { "V", "pohled z kabiny" } } },
     { "Okna a statek", {
-        { "J", "deník – úkoly a dopisy" }, { "B", "opravy domu a stavby" }, { "R", "otočit stavbu při umisťování" },
+        { "J", "deník – úkoly a dopisy" }, { "K", "kronika – statistiky a úspěchy" }, { "B", "opravy domu a stavby" }, { "R", "otočit stavbu při umisťování" },
         { "O", "nastavení" }, { "Esc", "zavřít okno / pauza a uložení" }, { "F1", "tato nápověda" } } },
 }
 

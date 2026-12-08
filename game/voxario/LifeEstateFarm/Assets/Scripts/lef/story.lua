@@ -103,7 +103,8 @@ local CH = {
     { title = "Vlastní pole", text = "Louky nestačí. V bance v Lipové prodávají pozemky, v Kamenici stroje.",
       goals = {
           { "Kup pozemek (banka → Pozemky)", function(c)
-              for _, p in ipairs(c.crops.parcels or {}) do if p.owned then return true end end
+              local start = c.crops.StartParcel()
+              for _, p in ipairs(c.crops.parcels or {}) do if p.owned and p ~= start then return true end end
               return false end },
           { "Zasej na něm plodinu", function(c)
               for _, p in ipairs(c.crops.parcels or {}) do if p.owned and p.crop then return true end end

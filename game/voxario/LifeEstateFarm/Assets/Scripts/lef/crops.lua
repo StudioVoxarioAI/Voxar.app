@@ -34,6 +34,9 @@ local NEIGHBOR = {
                  "young", "young", "young" },
 }
 
+-- háček pro kroniku statku (přepíše main.lua)
+function M.OnHarvest(kg) end
+
 function M.Bind(getMoney, addMoney, log) M.getMoney, M.addMoney, M.log = getMoney, addMoney, log end
 
 -- ------------------------------------------------------------------ parcely
@@ -244,6 +247,7 @@ function M.Work(work, x, z, fx, fz, width, ctx)
         end
     end
     if changed > 0 and M.OnWork and M.remote then M.OnWork(work, x, z, fx, fz, width, ctx and ctx.crop or M.seedCrop) end
+    if kg > 0 and M.OnHarvest then M.OnHarvest(kg) end
     return changed, kg, kind
 end
 
@@ -294,6 +298,7 @@ function M.ContractHarvest(p)
     local kg = n * M.CROPS[p.crop].yield * ((M.yieldBonus or {})[p.crop] or 1)
     local pay = kg * items.Defs[p.crop].sell * 0.75
     M.addMoney(pay)
+    if M.OnHarvest then M.OnHarvest(kg) end
     M.log(string.format("Firma sklidila %s: %.0f kg %s, po odečtení 25 %% dostáváš %s.", p.name, kg, M.CROPS[p.crop].short,
         items.Money(pay)), ACCENT)
     p.cells = p.cells:gsub("2", "3")

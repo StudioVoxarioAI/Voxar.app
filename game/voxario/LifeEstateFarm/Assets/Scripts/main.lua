@@ -40,6 +40,7 @@ local europe = require("lef.europe")
 local build = require("lef.build")
 local story = require("lef.story")
 local guide = require("lef.guide")
+local goals = require("lef.goals")
 
 local G = { mode = "menu", money = 250, day = 1, char = nil, menuOpen = false, lastTod = nil, held = nil, heldId = nil }
 _G.lef = G
@@ -62,7 +63,12 @@ local function env() return _G.world.environment() or {} end
 
 -- ------------------------------------------------------------------ peníze
 local function getMoney() return G.money end
-local function addMoney(v) G.money = math.max(0, G.money + v) end
+local function addMoney(v)
+    local before = G.money
+    G.money = math.max(0, G.money + v)
+    goals.transfer = bank.transfer
+    goals.Money(G.money - before)
+end
 shop.Bind(getMoney, addMoney, log)
 dealer.Bind(getMoney, addMoney, log)
 bank.Bind(getMoney, addMoney, log, function() return G.day end)
@@ -73,6 +79,9 @@ crops.Bind(getMoney, addMoney, log)
 rail.Bind(getMoney, addMoney, log)
 build.Bind(getMoney, addMoney, log)
 story.Bind(getMoney, addMoney, log)
+goals.Bind(getMoney, addMoney, log)
+crops.OnHarvest = function(kg) goals.Harvest(kg) end
+farm.OnHay = function(kg) goals.Hay(kg) end
 build.OnEvent = function(kind) story.Event(kind) end
 hud.parcels = crops.MapRects
 town.advance = function(h)
@@ -161,7 +170,7 @@ function G.Save()
     local e = env()
     settings.set(saveKey(), { v = 1, money = G.money, day = G.day, tod = e.time_of_day or 8, x = x, z = z, yaw = player.facing,
         fp = player.cam.fp, inv = inventory.Serialize(), needs = needs.Serialize(), farm = farm.Serialize(),
-        vehicles = vehicles.Serialize(), bank = bank.Serialize(), animals = animals.Serialize(), npc = npc.Serialize(), crops = crops.Serialize(), rail = rail.Serialize(), build = build.Serialize(), story = story.Serialize(), guide = guide.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
+        vehicles = vehicles.Serialize(), bank = bank.Serialize(), animals = animals.Serialize(), npc = npc.Serialize(), crops = crops.Serialize(), rail = rail.Serialize(), build = build.Serialize(), story = story.Serialize(), guide = guide.Serialize(), goals = goals.Serialize(), snow = (_G.world.weather() or {}).snow_cover or 0 })
     if settings.save then settings.save() end
 end
 
@@ -206,6 +215,7 @@ function G.StartGame(char, snap)
         build.Deserialize(snap.build); build.remote = true
         story.Deserialize(nil); story.remote = true
         guide.Deserialize(nil)
+        goals.Deserialize(nil)
         _G.world.environment({ time_of_day = snap.tod or 8 })
         _G.world.weather({ snow_cover = tonumber(snap.snow) or 0, wetness = tonumber(snap.wet) or 0 })
         if type(snap.weather) == "table" then _G.world.weather(snap.weather) end
@@ -226,6 +236,7 @@ function G.StartGame(char, snap)
         build.Deserialize(data.build); build.remote = false
         story.Deserialize(data.story); story.remote = false
         guide.Deserialize(data.guide)
+        goals.Deserialize(data.goals)
         _G.world.environment({ time_of_day = data.tod or 8 })
         _G.world.weather({ snow_cover = tonumber(data.snow) or 0 })
         if data.fp and not player.cam.fp then player.ToggleView() end
@@ -245,6 +256,7 @@ function G.StartGame(char, snap)
         build.Deserialize(nil); build.remote = false
         story.NewGame(char); story.remote = false
         guide.NewGame()
+        goals.NewGame()
         if G.selftest or game.env("VOXARIO_SELFTEST_ONLY") then story.popup, story.queue = nil, nil; guide.welcome = false end
         _G.world.environment({ time_of_day = 7.5 })
         if options.s.fp then player.ToggleView() end
@@ -281,7 +293,7 @@ function G.ToMenu()
     crops.Destroy()
     rail.Destroy(); rail.Close()
     build.Destroy(); build.Close(); story.open, story.popup = false, nil
-    guide.Close(); guide.tip = nil
+    guide.Close(); guide.tip = nil; goals.Close(); goals.toast = nil
     bank.open, dealer.open = false, false
     farm.ClearAll()
     player.Destroy()
@@ -847,6 +859,71 @@ local function Selftest()
             lookFrom(x, fh.y + 3.2, z, tx, fh.y + 3.0, tz)
         end
         timer.sleep(1.5); shot("134-po-nacteni")
+        settings.set("lef.save.selftest", nil)
+        game.log("SELFTEST hotovo")
+        game.quit()
+        return
+    end
+    -- etapa 13: kronika statku – statistiky, úspěchy s odměnou, roční vyúčtování (VOXARIO_SELFTEST_ONLY=chronicle)
+    if only == "chronicle" then
+        settings.set("lef.save.selftest", nil)
+        local char = { id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" }
+        G.StartGame(char)
+        G.noLook, G.freeCam = true, true
+        _G.world.environment({ time_of_day = 10.0 })
+        _G.world.weather({ rain = 0, clouds = 0.3, snow = 0, wetness = 0 })
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(4.0)
+        local fh = world.buildings.farmhouse
+        local x, z = world.ToWorld("farmhouse", -3, 19)
+        local ax, az = world.ToWorld("farmhouse", -1, 0)
+        lookFrom(x, fh.y + 3.2, z, ax, fh.y + 3.0, az)
+        -- příjmy a výdaje přes společnou funkci peněz
+        goals.addMoney(800); goals.addMoney(-300)
+        game.log(string.format("SELFTEST statistiky peněz: %s (vyděláno %.0f, utraceno %.0f)",
+            tostring(goals.stats.earned == 800 and goals.stats.spent == 300), goals.stats.earned, goals.stats.spent))
+        -- seno a sklizeň přes háčky farmy a polí
+        farm.OnHay(1100); crops.OnHarvest(1200)
+        local m1 = G.money
+        goals.checkT = 0; goals.Update(0.1, G.GoalsCtx())
+        goals.checkT = 0; goals.Update(0.1, G.GoalsCtx())
+        game.log(string.format("SELFTEST úspěchy: %s (seno %s, žně %s, odměny %.0f)",
+            tostring(goals.unlocked.hay1 == true and goals.unlocked.harv1 == true),
+            tostring(goals.unlocked.hay1), tostring(goals.unlocked.harv1), G.money - m1))
+        timer.sleep(1.0); shot("141-uspech")
+        local before = G.money
+        goals.checkT = 0; goals.Update(0.1, G.GoalsCtx())
+        game.log("SELFTEST úspěch se neopakuje: " .. tostring(G.money == before))
+        goals.toast = nil
+        goals.Toggle(); timer.sleep(0.8); shot("142-kronika")
+        game.log("SELFTEST kronika K otevřená: " .. tostring(goals.open))
+        goals.Close()
+        -- vzdálenost
+        local km0 = goals.stats.km
+        goals.lastX, goals.lastZ = nil, nil
+        for i = 0, 100 do goals.Track(i * 10, 0) end
+        goals.Track(5000, 0)   -- skok (autobus, načtení) se nepočítá
+        game.log(string.format("SELFTEST vzdálenost: %s (%.2f km)", tostring(math.abs(goals.stats.km - km0 - 1.0) < 0.01), goals.stats.km - km0))
+        -- roční vyúčtování: přeskok do dalšího roku
+        G.day = seasons.daysPerMonth * 12 + 1
+        goals.checkT = 0; goals.Update(0.1, G.GoalsCtx())
+        game.log("SELFTEST roční vyúčtování: " .. tostring(goals.summary ~= nil and goals.summary.year == 1 and goals.year == 2))
+        timer.sleep(0.8); shot("143-vyuctovani")
+        goals.Close()
+        -- uložení a načtení kroniky
+        local st = { earned = goals.stats.earned, harvest = goals.stats.harvestKg, year = goals.year, n = 0 }
+        for _ in pairs(goals.unlocked) do st.n = st.n + 1 end
+        G.Save()
+        G.ToMenu()
+        timer.sleep(1.5)
+        G.StartGame(char)
+        G.noLook, G.freeCam = true, true
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(1.5)
+        local n = 0
+        for _ in pairs(goals.unlocked) do n = n + 1 end
+        game.log(string.format("SELFTEST kronika po načtení: %s", tostring(goals.stats.earned == st.earned and
+            goals.stats.harvestKg == st.harvest and goals.year == st.year and n == st.n)))
         settings.set("lef.save.selftest", nil)
         game.log("SELFTEST hotovo")
         game.quit()
@@ -1641,7 +1718,7 @@ function on_start()
 end
 
 local function overlay()
-    return G.menuOpen or options.open or shop.open or bank.open or dealer.open or inventory.open or hud.mapOpen or npc.IsOpen() or town.IsOpen() or rail.IsOpen() or build.IsOpen() or story.IsOpen() or guide.IsOpen()
+    return G.menuOpen or options.open or shop.open or bank.open or dealer.open or inventory.open or hud.mapOpen or npc.IsOpen() or town.IsOpen() or rail.IsOpen() or build.IsOpen() or story.IsOpen() or guide.IsOpen() or goals.IsOpen()
 end
 
 -- kombajn u výkupny (do 30 m od obchodu)
@@ -1757,6 +1834,7 @@ function on_update(dt)
         if guide.welcome and input.pressed("Enter") then guide.welcome = false end
         if input.pressed("Escape") then
             if guide.IsOpen() then guide.Close()
+            elseif goals.IsOpen() then goals.Close()
             elseif story.IsOpen() then story.Close()
             elseif build.placing then build.CancelPlace()
             elseif build.IsOpen() then build.Close()
@@ -1780,6 +1858,9 @@ function on_update(dt)
             end
             if not overlay() or story.open then
                 if input.pressed("J") then story.open = not story.open end
+            end
+            if (not overlay() or goals.open) and not goals.summary then
+                if input.pressed("K") then goals.Toggle() end
             end
         end
     end
@@ -1838,6 +1919,19 @@ function on_update(dt)
     G.storyT = (G.storyT or 0) - dt
     if G.storyT <= 0 then G.storyT = 1.0; story.Update(G.StoryCtx()) end
     if not overlay() then guide.Update(dt, G.GuideCtx()) end
+    if not coop.IsClient() then goals.Update(dt, G.GoalsCtx()) end
+    do
+        local v = vehicles.driving
+        if v then goals.Track(v.x, v.z) else local px, _, pz = player.Pos(); goals.Track(px, pz) end
+    end
+end
+
+function G.GoalsCtx()
+    local owned = 0
+    for _, p in ipairs(crops.parcels or {}) do if p.owned then owned = owned + 1 end end
+    local _, _, year = seasons.Date(G.day)
+    return { money = G.money, day = G.day, year = year, build = build, rail = rail, owned = owned,
+             animals = animals.Count(), storyDone = story.done }
 end
 
 function G.GuideCtx()
@@ -1979,6 +2073,8 @@ function on_gui()
     story.Draw(G.StoryCtx())
     if not overlay() then guide.DrawTip() end
     guide.Draw(G.char and G.char.name)
+    if not overlay() then goals.DrawToast() end
+    goals.Draw(G.GoalsCtx())
     bank.Draw()
     dealer.Draw()
     coop.DrawLabels()

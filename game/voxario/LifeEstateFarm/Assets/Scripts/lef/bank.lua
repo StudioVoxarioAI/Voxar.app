@@ -47,7 +47,7 @@ function M.Borrow(amount)
     amount = math.min(amount, M.LOAN_LIMIT - M.loan)
     if amount < 1 then M.log("Úvěrový limit je vyčerpaný (" .. items.Money(M.LOAN_LIMIT) .. ")."); return end
     M.loan = M.loan + amount
-    M.addMoney(amount)
+    M.transfer = true; M.addMoney(amount); M.transfer = false
     record("Čerpání úvěru", amount)
     M.log("Banka ti půjčila " .. items.Money(amount) .. ".", ACCENT)
 end
@@ -57,7 +57,7 @@ function M.Repay(amount)
     if amount < 0.01 then M.log("Není co splácet nebo nemáš hotovost."); return end
     M.loan = M.loan - amount
     if M.loan < 0.005 then M.loan = 0 end
-    M.addMoney(-amount)
+    M.transfer = true; M.addMoney(-amount); M.transfer = false
     record("Splátka úvěru", -amount)
     M.log("Splaceno " .. items.Money(amount) .. ". Dluh: " .. items.Money(M.loan), ACCENT)
 end
@@ -66,7 +66,7 @@ function M.Deposit(amount)
     amount = math.min(amount, M.getMoney())
     if amount < 0.01 then return end
     M.savings = M.savings + amount
-    M.addMoney(-amount)
+    M.transfer = true; M.addMoney(-amount); M.transfer = false
     record("Vklad na spoření", amount)
 end
 
@@ -74,7 +74,7 @@ function M.Withdraw(amount)
     amount = math.min(amount, M.savings)
     if amount < 0.01 then return end
     M.savings = M.savings - amount
-    M.addMoney(amount)
+    M.transfer = true; M.addMoney(amount); M.transfer = false
     record("Výběr ze spoření", -amount)
 end
 
