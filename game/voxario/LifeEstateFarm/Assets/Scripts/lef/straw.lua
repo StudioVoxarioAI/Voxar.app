@@ -166,7 +166,7 @@ end
 function M.Serialize()
     local list = {}
     for _, b in ipairs(M.bales) do list[#list + 1] = { floor(b.x * 10) / 10, floor(b.z * 10) / 10, floor(b.yaw) } end
-    return { bales = list, stack = floor(M.stack + 0.5), made = M.made }
+    return { bales = list, stack = floor(M.stack * 100 + 0.5) / 100, made = M.made }
 end
 
 function M.Deserialize(d)

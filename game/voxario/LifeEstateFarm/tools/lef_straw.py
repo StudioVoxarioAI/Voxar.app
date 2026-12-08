@@ -116,30 +116,31 @@ def baler():
     save(b, MACH, "baler")
 
 
-def stubble_straw():
-    """Strniště (stejná vrchní textura jako stubble) + řádek slámy z karet uprostřed buňky (podél X)."""
+def stubble_straw(tex):
+    """Strniště (stejná vrchní textura jako stubble) + nízký val slámy uprostřed buňky podél X (řádek po kombajnu)."""
     rng = np.random.default_rng(41)
     parts = [(C.ground_quad(), dict(name="soil crop top", texture=str(C.TEX / "stubble_top.png"), roughness=0.92))]
-    P, I, UV, N = [], [], [], []
-    for _ in range(70):
-        cx = rng.uniform(-C.CELL / 2, C.CELL / 2)
-        cz = rng.normal(0, 0.28)
-        w = rng.uniform(0.6, 1.1)
-        ang = rng.normal(0, 0.5)
-        dx, dz = math.cos(ang) * w / 2, math.sin(ang) * w / 2
-        h = 0.28 * max(0.2, 1 - (cz / 0.75) ** 2) * rng.uniform(0.7, 1.1)
-        tilt = rng.uniform(-0.2, 0.2)
-        base = len(P)
-        P += [(cx - dx, 0.02, cz - dz), (cx + dx, 0.02, cz + dz), (cx + dx + tilt, h, cz + dz), (cx - dx + tilt, h, cz - dz)]
-        u0 = rng.uniform(0, 1)
-        UV += [(u0, 1), (u0 + 0.5, 1), (u0 + 0.5, 0.4), (u0, 0.4)]
-        N += [(0, 1, 0)] * 4
-        I += [[base, base + 1, base + 2], [base, base + 2, base + 3]]
+    nx, nz = 24, 8
+    half = C.CELL / 2 + 0.02
+    P, UV, I = [], [], []
+    for j in range(nz + 1):
+        v = j / nz
+        z = (v - 0.5) * 1.5
+        for i in range(nx + 1):
+            u = i / nx
+            x = -half + 2 * half * u
+            prof = max(0.0, 1 - ((v - 0.5) * 2) ** 2)
+            h = 0.03 + 0.24 * prof * (0.8 + 0.4 * rng.random()) + 0.02 * math.sin(x * 3.1 + j)
+            zz = z + rng.normal(0, 0.05) * prof
+            P.append((x, h, zz))
+            UV.append((x / 1.2, zz / 1.2))
+    for j in range(nz):
+        for i in range(nx):
+            a = j * (nx + 1) + i
+            I += [[a, a + nx + 1, a + 1], [a + 1, a + nx + 1, a + nx + 2]]
     m = Mesh(np.array(P, np.float32), np.array(I))
     m.UV = np.array(UV, np.float32)
-    m.N = np.array(N, np.float32)
-    parts.append((m, dict(name="foliage straw", texture=str(C.TEX / "stubble.png"), double=True, alpha_cutoff=0.42,
-                          roughness=0.85, color=(1.05, 0.95, 0.75))))
+    parts.append((m, dict(name="straw windrow", texture=str(tex), roughness=0.95, color=(0.92, 0.88, 0.8))))
     write_glb(str(C.OUT / "stubble_straw.glb"), parts, name="stubble_straw")
     print("stubble_straw.glb")
 
@@ -148,4 +149,4 @@ if __name__ == "__main__":
     t = straw_texture()
     bale(t)
     baler()
-    stubble_straw()
+    stubble_straw(t)

@@ -1066,7 +1066,7 @@ local function Selftest()
         local tl2
         for _, v in ipairs(vehicles.list) do if v.kind == "trailer" then tl2 = v end end
         game.log(string.format("SELFTEST sláma po načtení: %s (pole %d, stoh %.0f, vlek %s)", tostring(#straw.bales == st.field and
-            straw.stack == st.stack and straw.made == st.made and tl2 ~= nil and tl2.bales == st.tb and #(tl2.baleIds or {}) == st.tb and
+            math.abs(straw.stack - st.stack) < 0.01 and straw.made == st.made and tl2 ~= nil and tl2.bales == st.tb and #(tl2.baleIds or {}) == st.tb and
             crops.StartParcel().cells == st.cells), #straw.bales, straw.stack, tostring(tl2 and tl2.bales)))
         settings.set("lef.save.selftest", nil)
         game.log("SELFTEST hotovo")

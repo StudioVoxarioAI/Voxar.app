@@ -270,7 +270,7 @@ function M.PlaceBales(v)
     end
     if n == 0 then return end
     local fx, fz = fwd(v.yaw)
-    local off = (v.k.fillOff or 0.6) - 0.2
+    local off = (v.k.fillOff or 0.6) - 1.4
     for i, id in ipairs(v.baleIds) do
         local sl = BALE_SLOTS[i]
         local a = off + sl[1]
