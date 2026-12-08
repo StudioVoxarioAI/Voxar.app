@@ -656,6 +656,7 @@ local function Selftest()
             if not joined then game.quit(); return end
             local money0 = G.money
             local swaths0 = #farm.swaths
+            local milk0 = inventory.Count("milk")
             -- počkat na chat a změny od spoluhráče
             wait(function() return #coop.chat > 0 and #farm.swaths > swaths0 and G.money < money0 end, 300)
             local p
@@ -669,12 +670,11 @@ local function Selftest()
                 timer.sleep(2.0); shot("60-coop-host")
                 G.noLook, G.freeCam = false, false
             end
+            coop.Say("vítej na statku")
             -- spoluhráč vyloží vejce na stánek a odevzdá mléko do mléčnice
-            local milk0 = inventory.Count("milk")
             local okAct = wait(function() return (dairy.stall.egg or 0) >= 6 and inventory.Count("milk") >= milk0 + 4.9 end, 300)
             game.log(string.format("SELFTEST coop host: zboží od spoluhráče: %s (vejce na pultu %.0f, mléko %.1f l)", tostring(okAct),
                 dairy.stall.egg or 0, inventory.Count("milk")))
-            coop.Say("vítej na statku")
             wait(function() for _ in pairs(coop.players) do return false end return true end, 300)
             game.log("SELFTEST coop host: spoluhráč odešel, hotovo")
             game.quit()
