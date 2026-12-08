@@ -222,7 +222,7 @@ local function containerLoad(c) return c.box.hay + c.box.grass + (c.box.grain or
 -- ------------------------------------------------------------------ kolečko
 function M.SpawnBarrow(x, z, yaw, hay, grass)
     local y = world.Height(x, z)
-    M.barrow = { x = x, z = z, yaw = yaw or 0, hay = hay or 0, grass = grass or 0, held = false }
+    M.barrow = { x = x, z = z, yaw = yaw or 0, hay = hay or 0, grass = grass or 0, held = false, groundY = y }
     M.barrow.id = _G.world.spawn("Models/tools/wheelbarrow.glb", x, y + 0.36, z, { fit = 0.72, yaw = yaw or 0, name = "Kolečko" })
     M.barrow.fill = _G.world.spawn("Models/tools/hay_bale.glb", x, y + 0.6, z, { fit = 0.3, name = "Náklad kolečka" })
     M.UpdateBarrowFill()
@@ -252,7 +252,10 @@ local function placeBarrow(dt)
         b.x, b.z = px + fx * 1.15, pz + fz * 1.15
         b.yaw = player.facing + 90
     end
-    local y = world.Ground(b.x, b.z, nil, player.body)
+    -- povrch hledat jen kousek nad nohama / nad posledním místem (pod přístřeškem by paprsek shora trefil střechu)
+    local from = (b.held and player.viewY or b.groundY or world.Height(b.x, b.z)) + 1.0
+    local y = world.Ground(b.x, b.z, from, player.body)
+    b.groundY = y
     entity.set_position(b.id, b.x, y + 0.36, b.z)
     entity.set_rotation(b.id, b.held and -6 or 0, b.yaw, 0)
     entity.set_position(b.fill, b.x, y + 0.62, b.z)

@@ -324,7 +324,7 @@ function M.Update(dt, tod, px, pz)
             ez = min(max(ez, z0 + inset), z1 - inset)
             entity.set_position(p.id, ex, M.top, ez)
             entity.set_rotation(p.id, 0, yaw, 0)
-            if not p.walking then anim.play(p.id, "Walking_A", 0.3, true); p.walking = true end
+            if not p.walking then anim.play(p.id, "Farm_Walk", 0.3, true); anim.speed(p.id, p.speed / 1.05); p.walking = true end
         end
     end
 end

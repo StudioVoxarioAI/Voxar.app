@@ -343,7 +343,7 @@ function M.Exit(silent)
     player.Teleport(ox, oz, v.yaw + 90 * side)
     if player.view then entity.set_visible(player.view, not player.cam.fp) end
     player.anim = nil
-    player.Play("Idle")
+    player.Play("Farm_Idle")
     if not silent and M.log then M.log("Vystoupil jsi z " .. (v.k.short or "stroje") .. ".") end
 end
 

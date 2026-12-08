@@ -203,7 +203,7 @@ def bed(b, x, z, y, w=1.6, l=2.1):
     b.box(LINEN, x - w / 2 + 0.1, y + 0.55, z - l / 2 + 0.05, x + w / 2 - 0.1, y + 0.68, z - l / 2 + 0.5)
 
 
-def kitchen(b, x0, x1, zwall, y, depth=0.62):
+def kitchen(b, x0, x1, zwall, y, depth=0.62, gap=None):
     """Kuchyňská linka u zdi (zwall = líc zdi, linka míří do místnosti na +Z nebo -Z podle znaménka)."""
     s = 1 if depth > 0 else -1
     za, zb = sorted((zwall, zwall + depth))
@@ -215,7 +215,10 @@ def kitchen(b, x0, x1, zwall, y, depth=0.62):
     b.box(DARK_METAL, x0 + 0.2, y + 0.9, za + 0.06, x0 + 0.8, y + 0.905, zb - 0.06)
     # horní skříňky
     zu0, zu1 = sorted((zwall, zwall + 0.35 * s))
-    b.box(TIMBER, x0, y + 1.45, zu0, x1, y + 2.15, zu1)
+    # nad oknem (gap) žádné skříňky
+    for ua, ub in ([(x0, gap[0]), (gap[1], x1)] if gap else [(x0, x1)]):
+        if ub - ua > 0.2:
+            b.box(TIMBER, ua, y + 1.45, zu0, ub, y + 2.15, zu1)
 
 
 def fridge(b, x, z, y):
@@ -256,7 +259,8 @@ def farmhouse():
     door_w, door_h = 1.1, 2.2
     win = lambda c: (c, 1.2, fy + 0.9, fy + 2.3)  # noqa: E731
     front = [(0.0, door_w, fy, fy + door_h), win(-4.6), win(-2.4), win(2.4), win(4.6)]
-    back = [(0.0, 1.0, fy, fy + door_h), win(-4.6), win(4.6), win(2.8)]
+    # vzadu: dvě okna v obýváku, v kuchyni okno nad linkou (spodek nad pracovní deskou)
+    back = [(0.0, 1.0, fy, fy + door_h), win(-4.6), win(-2.9), (4.45, 1.2, fy + 1.05, fy + 2.3)]
     side = [win(-2.2), win(2.2)]
     top = knee
     for mat, a, bb in ((PLASTER, 0.0, 0.25), (WALL_IN, 0.25, t)):
@@ -303,7 +307,8 @@ def farmhouse():
         xr = x0 + 0.8 + i * (W - 1.6) / 7
         b.box(TIMBER, xr - 0.08, ridge - 0.5, -0.1, xr + 0.08, ridge - 0.3, 0.1)
     # komín
-    b.box(BRICK, -4.9, ceil, -2.4, -4.2, ridge + 1.0, -1.7)
+    # komín vychází z kamen (nezačíná v rovině stropu – jinak na stropě problikává)
+    b.box(BRICK, -4.85, fy + 1.45, -2.25, -4.35, ridge + 1.0, -1.75)
     # dveře (pootevřené křídlo u vchodu)
     b.box(TIMBER, -door_w / 2, fy, z1 - 0.06, -door_w / 2 + 0.05, fy + door_h, z1 + 0.9)
 
@@ -313,8 +318,8 @@ def farmhouse():
     table(b, -5.0, 3.6, fy, 1.2, 0.7, 0.45)
     wardrobe(b, -6.95, -6.55, -4.4, -2.8, fy, 1.9)
     # kuchyně (východ)
-    kitchen(b, 2.4, 6.5, z0 + t, fy, 0.62)
-    fridge(b, 6.2, -1.6, fy)
+    kitchen(b, 2.4, 6.5, z0 + t, fy, 0.62, gap=(3.8, 5.1))
+    fridge(b, 6.2, -0.6, fy)
     table(b, 4.4, 2.6, fy)
     for dx in (-0.5, 0.5):
         chair(b, 4.4 + dx, 3.4, fy, -1)

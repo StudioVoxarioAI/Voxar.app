@@ -107,10 +107,10 @@ local function addPlayer(id, char, x, z, yaw)
     local model, h = player.ModelFor(char)
     x, z = x or world.Layout.spawn.x, z or world.Layout.spawn.z
     local y = world.Ground(x, z)
-    local p = { id = id, char = char, name = char.name or "Farmář", x = x, y = y, z = z, yaw = yaw or 0 }
+    local p = { id = id, char = char, name = char.name or "Farmář", x = x, y = y, z = z, yaw = yaw or 0, model = model }
     p.view = _G.world.spawn(model, x, y, z, { fit = h, name = p.name, yaw = yaw or 0 })
-    p.anim = "Idle"
-    anim.play(p.view, "Idle", 0.2, true)
+    p.anim = "Farm_Idle"
+    anim.play(p.view, "Farm_Idle", 0.2, true)
     M.players[id] = p
     return p
 end
@@ -153,10 +153,16 @@ local function applyPos(id, m)
         p.heldModel = m.h
         local d = m.hid and items.Defs[m.hid]
         if m.h and d and p.view then
-            p.held = _G.world.spawn(m.h, 0, 0, 0, { fit = d.fit, name = d.name })
-            entity.attach(p.held, p.view, "handslot.r")
-            entity.set_position(p.held, 0, 0, 0)
-            entity.set_rotation(p.held, 0, 90, 75)
+            p.held = G.SpawnHeld(m.hid, d)
+            p.heldId, p.heldMode = m.hid, nil
+        end
+    end
+    -- úchop podle toho, co spoluhráč dělá (sečení / nabírání = pracovní úchop)
+    if p.held then
+        local mode = (p.anim == "Farm_Mow" or p.anim == "Farm_Fork") and "work" or "hold"
+        if mode ~= p.heldMode then
+            p.heldMode = mode
+            G.HoldTool(p.held, p.view, p.heldId, mode, p.model)
         end
     end
     -- stroj, který řídí
@@ -230,7 +236,7 @@ local function myPos()
         local x, y, z = player.Pos()
         m.x, m.y, m.z, m.yaw = r1(x), r1(y - 1), r1(z), floor(player.facing)
     end
-    m.a = player.anim or "Idle"
+    m.a = player.anim or "Farm_Idle"
     m.once = player.actionT and game.time() < player.actionT or nil
     if G.heldModel then m.h = G.heldModel; m.hid = inventory.Selected() end
     local d = vehicles.driving
