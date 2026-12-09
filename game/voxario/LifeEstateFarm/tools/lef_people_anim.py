@@ -658,43 +658,70 @@ class Clips:
             b = n(f + '_02_' + s); v = P[top == b] - WP[b]
             if len(v) > 10: tin.append(np.percentile(v @ nrm, 90))
         t = min(float(np.median(tin)) if tin else 0.1 * L, 0.012 * L / 0.11)
-        # násada leží napříč dlaní u kořenů prstů, prsty ji obtočí
-        lp1 = np.mean([np.linalg.norm(WP[n(f + '_02_' + s)] - WP[n(f + '_01_' + s)]) for f in fing])
+        # násada leží napříč dlaní u kořenů prstů, prsty ji obtočí. Pracuje se přímo se sítí:
+        # každý článek se ohne, dokud se jeho kůže nedotkne násady; poloha násady v dlani se hledá tak,
+        # aby se jí dotýkala dlaň i prsty a nic se do ní nezařezávalo.
         mcp = np.mean([WP[n(f + '_01_' + s)] for f in fing], 0)
-        C = mcp - e1 * (0.3 * r) + nrm * (t + r)
-        def dist(p):
-            d = p - C; d = d - u * (d @ u); return np.linalg.norm(d)
-        ang = {}; us = []
+        e2 = np.cross(u, e1)
+        def rot_about(V, piv, A):
+            # V (m,3) otočené kolem osy u přes bod piv o úhly A (stupně) -> (len(A), m, 3)
+            c = np.cos(np.radians(A))[:, None, None]; sn = np.sin(np.radians(A))[:, None, None]
+            d = V - piv; du = (d @ u)[:, None] * u
+            dp = d - du
+            return piv + du + dp * c + np.cross(u, dp)[None] * sn
+        segs = {f: [(WP[n('%s_0%d_%s' % (f, k, s))].copy(), P[top == n('%s_0%d_%s' % (f, k, s))].copy()) for k in (1, 2, 3)] for f in fing}
+        palmV = P[top == n('hand_' + s)]
+        palmV = palmV[((palmV - h0) @ e1) > 0.3 * x_mcp]
+        LIM = ((-10.0, 95.0), (0.0, 105.0), (0.0, 85.0))
+        MINB = (15.0, 30.0, 20.0)
+        A = {k: np.arange(LIM[k][0], LIM[k][1] + 0.1, 2.0) for k in range(3)}
+        # konce článků (vzdálenější 35 % vrcholů podél článku) – ty mají na násadu dosednout
+        far = {}
         for f in fing:
-            pts = [WP[n('%s_0%d_%s' % (f, k, s))].copy() for k in (1, 2, 3)]
-            pts.append(pts[2] + (pts[2] - pts[1]) * 0.9)
-            us.append((pts[0] - C) @ u)
-            for k, mx in ((0, 95.0), (1, 105.0), (2, 85.0)):
-                piv = pts[k]; best = mx
-                for a in np.arange(-25.0, mx + 0.1, 1.0):
-                    q = qaxis(u, a)
-                    # článek se ohýbá, dokud jeho konec nedosedne na násadu (nebo by se do ní zařízl)
-                    seg = [piv + qrot(q, pts[k + 1] - piv) * w for w in np.linspace(0.3, 1.0, 6)]
-                    if dist(seg[-1]) <= r + t or min(dist(p) for p in seg) < r + t - 0.004: best = a; break
-                best = max(best, (30.0, 55.0, 35.0)[k])   # nejmenší ohnutí: sevření vidět i zdálky
-                q = qaxis(u, best)
-                for m in range(k + 1, 4): pts[m] = piv + qrot(q, pts[m] - piv)
-                ang['%s_0%d_%s' % (f, k + 1, s)] = best
-        # střed násady podle skutečně sevřených prstů: prsty na ní leží (střední vzdálenost povrchu
-        # prstů od osy ≈ r + t), ale nezařezávají se do ní (nejmenší ≥ 0.85 r)
-        own = {b_: qaxis(u, d_) for b_, d_ in ang.items()}
-        R_, T_, D_, Pp = rig.pose(own)
-        bones = [n('%s_0%d_%s' % (f, k, s)) for f in fing for k in (2, 3)]
-        V = np.concatenate([qrot(D_[b_], P[top == b_] - WP[b_]) + Pp[b_] for b_ in bones])
-        e2 = np.cross(u, e1); Q = np.c_[(V - C) @ e1, (V - C) @ e2]
-        best = (1e9, 0.0, 0.0, 0.0)
-        for x in np.linspace(-0.03, 0.03, 31):
-            for y in np.linspace(-0.03, 0.03, 31):
-                d_ = np.hypot(Q[:, 0] - x, Q[:, 1] - y)
-                c_ = abs(np.median(d_) - (r + t)) + 4 * max(0.0, 0.85 * r - d_.min())
-                if c_ < best[0]: best = (c_, x, y, d_.min())
-        C = C + e1 * best[1] + e2 * best[2]
-        return {'ang': ang, 'off': C + u * float(np.mean(us)) - h0, 'r': r, 'hole': best[3], 'palm': palm, 't': t}
+            pv = [sg[0] for sg in segs[f]]; vs = [sg[1] for sg in segs[f]]
+            for k in range(3):
+                if len(vs[k]) == 0: far[(f, k)] = np.zeros(0, bool); continue
+                dk = (pv[k + 1] - pv[k]) if k < 2 else (vs[k].mean(0) - pv[k])
+                pr = (vs[k] - pv[k]) @ dk
+                far[(f, k)] = pr >= np.percentile(pr, 65)
+        def wrap_at(C):
+            def dist(X):
+                d = X - C; d = d - (d @ u)[..., None] * u
+                return np.linalg.norm(d, axis=-1)
+            ang = {}; allV = []; miss = 0.0
+            for f in fing:
+                pv = [sg[0].copy() for sg in segs[f]]; vs = [sg[1].copy() for sg in segs[f]]
+                for k in range(3):
+                    if len(vs[k]) == 0: ang['%s_0%d_%s' % (f, k + 1, s)] = MINB[k]; continue
+                    R3 = rot_about(vs[k], pv[k], A[k]); dk = dist(R3)       # (a, m)
+                    end = np.percentile(dk[:, far[(f, k)]], 10, axis=1)    # konec článku u násady
+                    cut = np.percentile(dk, 2, axis=1)                     # zářez do násady
+                    hit = np.nonzero((end <= r + 0.0015) | (cut < r - 0.003))[0]
+                    if len(hit): a = float(A[k][hit[0]])
+                    else: a = float(A[k][-1]); miss += float(end[-1] - r)
+                    a = max(a, MINB[k])
+                    for m in range(k, 3):
+                        vs[m] = rot_about(vs[m], pv[k], np.array([a]))[0]
+                        if m > k: pv[m] = rot_about(pv[m][None], pv[k], np.array([a]))[0, 0]
+                    ang['%s_0%d_%s' % (f, k + 1, s)] = a
+                allV.append(np.concatenate(vs))
+            V = np.concatenate(allV); dv = dist(V); dp = dist(palmV)
+            pen = max(0.0, (r - 0.004) - min(np.percentile(dv, 1), np.percentile(dp, 1)))
+            gap = max(0.0, np.percentile(dp, 3) - (r + 0.002))       # dlaň se má násady dotýkat
+            return gap + miss + 8 * pen, ang, float(min(dv.min(), dp.min()))
+        C0 = mcp - e1 * (0.3 * r) + nrm * (t + r)
+        best = None
+        for step, span in ((0.004, 0.016), (0.001, 0.004)):
+            c0 = C0 if best is None else best[3]
+            for x in np.arange(-span, span + 1e-9, step):
+                for y in np.arange(-span, span + 1e-9, step):
+                    C = c0 + e1 * x + e2 * y
+                    c_, ang_, hole = wrap_at(C)
+                    c_ += 0.15 * np.linalg.norm(C - C0)                # drž násadu u kořenů prstů
+                    if best is None or c_ < best[0]: best = (c_, ang_, hole, C)
+        _, ang, hole, C = best
+        us = [(WP[n(f + '_01_' + s)] - C) @ u for f in fing]
+        return {'ang': ang, 'off': C + u * float(np.mean(us)) - h0, 'r': r, 'hole': hole, 'palm': palm, 't': t}
 
     def grip_fingers(self, own, s, tool):
         """prsty sevřené kolem násady nástroje, palec přes ně"""
@@ -935,7 +962,43 @@ class Clips:
         side = np.array([math.cos(az), 0, -math.sin(az)])
         return grip, self.frame_tool(down, side, tool)
 
-    def mow(self, t, period, tool='scythe'):
+    def blade_verts(self, tool='scythe'):
+        """vrcholy čepele kosy (souřadnice nástroje), řídce – pro hlídání výšky ostří nad zemí"""
+        if getattr(self, '_blade', None) is None:
+            tg = GLB(os.path.join(TOOLS, tool + '.glb'))
+            V = np.concatenate([tg.acc(pr['attributes']['POSITION']).astype(float)
+                                for m in tg.j['meshes'] for pr in m['primitives']])
+            V = V[V[:, 1] > 0.6]
+            self._blade = V[::max(1, len(V) // 400)]
+        return self._blade
+
+    def mow_offsets(self, ph, period, tool='scythe', N=32):
+        """natočení kosy (yaw, sklon) pro fázi švihu. Nejlepší plynulá dráha přes celý cyklus
+        (dynamické programování: cena pózy + cena za změnu mezi snímky), aby kosa necukala
+        a nepřeskakovala mezi dvěma řešeními."""
+        tab = getattr(self, '_mow_tab', {}).get(tool)
+        if tab is None:
+            C = np.array([self.mow(i / N * period, period, tool, search_only=True) for i in range(N)])
+            St = np.array(MOW_STATES, float)
+            d = St[:, None, :] - St[None, :, :]
+            trans = 0.6 * ((d[..., 0] / 4) ** 2 + (d[..., 1] / 3) ** 2)
+            M = 3 * N                                   # cyklus třikrát za sebou, bere se prostřední
+            acc = C[0].copy(); back = []
+            for i in range(1, M):
+                tot = acc[:, None] + trans
+                arg = tot.argmin(0); back.append(arg)
+                acc = tot[arg, np.arange(len(St))] + C[i % N]
+            path = [int(acc.argmin())]
+            for arg in reversed(back): path.append(int(arg[path[-1]]))
+            path = path[::-1][N:2 * N]
+            tab = St[path]
+            for _ in range(2):
+                tab = (np.roll(tab, 1, 0) + 2 * tab + np.roll(tab, -1, 0)) / 4
+            self._mow_tab = getattr(self, '_mow_tab', {}); self._mow_tab[tool] = tab
+        x = ph * N; i = int(math.floor(x)) % N; f = x - math.floor(x)
+        return tab[i] * (1 - f) + tab[(i + 1) % N] * f
+
+    def mow(self, t, period, tool='scythe', search_only=False):
         """sečení: trup se otáčí zprava doleva, ostří těsně nad zemí, pravá ruka na prostřední rukojeti, levá na horní"""
         rig = self.rig; n = rig.n
         s = self.mow_state(t / period % 1.0)
@@ -946,24 +1009,24 @@ class Clips:
         k = self.grips[tool]['k']; off_l = self.wrap[('l', tool)]['off']; cfg = TOOLCFG[tool]
         pole_l = P[n('upperarm_l')] + np.array([0.6, -0.3, 0.2])
         sp = n('spine_02'); fwd_b = qrot(D[sp], np.array([0, 0, 1.0])); clear = 0.32 * self.height / 2.04
+        BV = self.blade_verts(tool)
         def end_h(gr, R_): return (gr + qrot(R_, (np.array([cfg['work_grip'][0], BLADE_END, 0]) - cfg['work_grip']) * k))[1]
         grip0, Rt0 = self.mow_tool(P, s, tool); h0 = end_h(grip0, Rt0)
         def cost_of(gr, R_, dy, de):
             top = gr + qrot(R_, (cfg['work_left'] - cfg['work_grip']) * k)
             front = (top - P[sp]) @ fwd_b
-            c = max(0.0, clear - front) * 100 + abs(end_h(gr, R_) - h0) * 60 + abs(dy) * 0.01 + abs(de) * 0.015
+            low = float((gr[1] + qrot(np.broadcast_to(R_, (len(BV), 4)), (BV - cfg['work_grip']) * k)[:, 1]).min())
+            c = (max(0.0, clear - front) * 100 + abs(end_h(gr, R_) - h0) * 30 + abs(dy) * 0.01 + abs(de) * 0.015
+                 + max(0.0, 0.004 * self.height / 1.8 - low) * 400 + max(0.0, low - 0.03 * self.height / 1.8) * 40)
             if c > 50: return c
             ov = self.solve_arm('l', P, {}, top, pole_l, grip_axis=qrot(R_, cfg['left_axis']), tool=tool)
             R2, T2, D2, P2 = self.finish(own, ov)
             h = n('hand_l')
             return c + np.linalg.norm(P2[h] + qrot(D2[h], off_l) - top) * 100
-        best = None
-        for dy in range(-40, 41, 8):
-            for de in range(-24, 13, 4):
-                g2, R2 = self.mow_tool(P, s, tool, dy, de)
-                c = cost_of(g2, R2, dy, de)
-                if best is None or c < best[0]: best = (c, g2, R2)
-        grip, Rt = best[1], best[2]
+        if search_only:
+            return np.array([cost_of(*self.mow_tool(P, s, tool, dy, de), dy, de) for dy, de in MOW_STATES])
+        dy, de = self.mow_offsets(t / period % 1.0, period, tool)
+        grip, Rt = self.mow_tool(P, s, tool, dy, de)
         slot, Rs = self.slot_for(grip, Rt, tool, 'work')
         ov = {}
         self.solve_arm('r', P, ov, slot, P[n('upperarm_r')] + np.array([-0.5, -0.3, -0.2]), self.hand_for_tool(Rt, tool, 'work'))
@@ -1029,6 +1092,7 @@ TOOLCFG = {
 
 
 SNATH_VERSION = 1
+MOW_STATES = [(dy, de) for dy in range(-60, 21, 4) for de in range(-12, 13, 3)]   # natočení kosy (yaw, sklon)
 SNATH_END = -0.575                                     # horní konec kosiště po úpravě (jednotky modelu kosy)
 SNATH_STRETCH = 1.33
 BLADE_END = 0.951 + 0.64 * (SNATH_STRETCH - 1)          # konec u čepele

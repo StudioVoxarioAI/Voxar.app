@@ -1121,7 +1121,7 @@ local function Selftest()
         local function handShots(i, bone, tag)
             local h = entity.bone_position(ids[i], bone)
             if not h then return end
-            for a, v in ipairs({ { 0.45, 0.10, 0.0 }, { 0.0, 0.15, -0.45 }, { -0.30, 0.10, -0.35 }, { 0.30, 0.15, 0.35 } }) do
+            for a, v in ipairs({ { 0.45, 0.10, 0.0 }, { 0.0, 0.15, -0.45 }, { -0.30, 0.10, -0.35 }, { 0.35, 0.40, 0.50 } }) do
                 lookFrom(h.x + v[1], h.y + v[2], h.z + v[3], h.x, h.y - 0.03, h.z)
                 timer.sleep(0.3); shot(string.format("%s-%d", tag, a))
             end
