@@ -22,12 +22,13 @@ PEOPLE = os.path.join(HERE, '..', 'Assets', 'Models', 'people')
 TOOLS = os.path.join(HERE, '..', 'Assets', 'Models', 'tools')
 MODELS = ['man_work', 'man_casual', 'woman_work', 'woman_casual']
 FIX_VERSION = 1
-FINGER_VERSION = 1
+FINGER_VERSION = 2
 
 # úchop nářadí v pravé ruce: natočení nástroje vůči kosti handslot.r (stupně, pořadí jako engine: Rz*Ry*Rx)
 # a bod úchopu na nástroji (souřadnice modelu nástroje). Stejné hodnoty používá main.lua (G.GRIP).
 GRIP_POINT = {'scythe': np.array([0.0, 0.10, 0.0]), 'pitchfork': np.array([0.0, -0.35, 0.0])}
 TOOL_LEN = {'scythe': 1.70, 'pitchfork': 1.45}      # délka nástroje ve světě (m)
+HANDLE_R = 0.026                                      # poloměr násady / rukojetí nástrojů (jednotky modelu nástroje)
 TOOL_RAW = 1.903                                      # výška modelů nástrojů v jejich jednotkách
 
 # ------------------------------------------------------------------ GLB
@@ -401,8 +402,10 @@ def rerig_fingers(g, rig, P, I, J, W, debug=None):
             M, a_lo, u_lo, rowv, colv = find_tracks.last
             thumb = min(tracks, key=lambda tr: abs(tr['u'] - (th - h) @ lat) + abs(tr['tipA'] - (th - h) @ fax)) if tracks else None
             if thumb is not None and not (thumb['tipA'] < max(tr['tipA'] for tr in tracks) - 0.03): thumb = None
-            a_mcp = (WP[n('middle_01_' + s)] - h) @ fax; a_tip = A.max()
-            web = int((a_mcp + 0.45 * (a_tip - a_mcp) - a_lo) / res)
+            # kořeny prstů podle sítě (kosti prstů jsou u těchto modelů posunuté ke konečkům): dlaň tvoří
+            # ~53 % délky ruky od zápěstí ke konečkům
+            a_tip = A.max()
+            web = int((0.53 * a_tip - a_lo) / res)
             fingers = [{'rows': {}, 'rowv': rowv, 'colv': colv} for _ in range(4)]
             tside = (thumb['u'] - u_lo) / res if thumb else None
             for row in range(web, M.shape[0]):
@@ -614,18 +617,94 @@ class Clips:
         self.slot_off = rig.WP[hs] - rig.WP[h]          # klidový posun handslot vůči ruce (svět)
         self.slot_rot = qmul(qinv(rig.WR[h]), rig.WR[hs])
         self.height = max(WP[n('head')][1] + 0.2, 1.0)
-        # střed sevřené pěsti (otvor, kterým prochází násada) vůči kosti ruky v klidovém rámci
-        own = {}
-        for s in 'lr': self.ps.curl(own, s, 1.0, 1.0)
-        R0, T0, D0, P0 = rig.pose(own)
-        self.fist_off = {}
+        # sevření kolem násady: pro každou ruku a nástroj prsty ohnuté přesně kolem válce násady
+        self.wrap = {}
         for s in 'lr':
-            pts = [P0[n('middle_0%d_%s' % (k, s))] for k in (1, 2, 3)]
-            m3 = n('middle_03_' + s); m2 = n('middle_02_' + s)
-            tip = P0[m3] + qrot(D0[m3], (WP[m3] - WP[m2]) * 1.2)
-            palm = WP[n('hand_' + s)] + (WP[n('middle_01_' + s)] - WP[n('hand_' + s)]) * 0.75
-            c = (np.mean(pts + [tip], 0) * 0.6 + palm * 0.4)
-            self.fist_off[s] = c - WP[n('hand_' + s)]
+            for tool in grips:
+                self.wrap[(s, tool)] = self.solve_wrap(s, HANDLE_R * grips[tool]['k'])
+
+    def hand_mesh(self, s):
+        """klidové vrcholy ruky (váha na ruce/prstech) a jejich převažující kost"""
+        rig = self.rig; g = rig.g; j = g.j; n = rig.n
+        if not hasattr(self, '_mesh'):
+            prim = j['meshes'][0]['primitives'][0]
+            P = g.acc(prim['attributes']['POSITION']).astype(float)
+            Jn = g.acc(prim['attributes']['JOINTS_0']).astype(int); W = g.acc(prim['attributes']['WEIGHTS_0']).astype(float)
+            node = np.array(j['skins'][0]['joints'])[Jn]
+            self._mesh = (P, node, W)
+        P, node, W = self._mesh
+        top = node[np.arange(len(P)), W.argmax(1)]
+        return P, top
+
+    def solve_wrap(self, s, r):
+        """úhly kloubů prstů tak, aby se články dotýkaly válce násady o poloměru r ležícího v dlani;
+        vrací {'ang': {kost: stupně}, 'off': střed násady vůči kosti ruky (klid)}"""
+        rig = self.rig; n = rig.n; WP = rig.WP
+        u = self.ps.curl_axis[s] / np.linalg.norm(self.ps.curl_axis[s])
+        h0 = WP[n('hand_' + s)]
+        e1 = WP[n('middle_01_' + s)] - h0; e1 = e1 - u * (e1 @ u); e1 /= np.linalg.norm(e1)
+        tip = WP[n('middle_03_' + s)] - WP[n('middle_01_' + s)]
+        nrm = qrot(qaxis(u, 30), tip) - tip; nrm = nrm - u * (nrm @ u) - e1 * (nrm @ e1); nrm /= np.linalg.norm(nrm)
+        P, top = self.hand_mesh(s)
+        L = np.linalg.norm(WP[n('middle_01_' + s)] - h0)
+        fing = [f for f in FINGERS if f != 'thumb']
+        x_mcp = np.mean([(WP[n(f + '_01_' + s)] - h0) @ e1 for f in fing])
+        # tloušťka dlaně (povrch dlaně nad kostí ruky) a prstů (vnitřní povrch nad kostí článku)
+        pm = P[top == n('hand_' + s)] - h0
+        pm = pm[((pm @ e1) > 0.45 * x_mcp) & ((pm @ e1) < 0.95 * x_mcp)]
+        palm = float(np.percentile(pm @ nrm, 92)) if len(pm) > 20 else 0.2 * L
+        tin = []
+        for f in fing:
+            b = n(f + '_02_' + s); v = P[top == b] - WP[b]
+            if len(v) > 10: tin.append(np.percentile(v @ nrm, 90))
+        t = min(float(np.median(tin)) if tin else 0.1 * L, 0.012 * L / 0.11)
+        # násada leží napříč dlaní u kořenů prstů, prsty ji obtočí
+        lp1 = np.mean([np.linalg.norm(WP[n(f + '_02_' + s)] - WP[n(f + '_01_' + s)]) for f in fing])
+        mcp = np.mean([WP[n(f + '_01_' + s)] for f in fing], 0)
+        C = mcp - e1 * (0.3 * r) + nrm * (t + r)
+        def dist(p):
+            d = p - C; d = d - u * (d @ u); return np.linalg.norm(d)
+        ang = {}; us = []
+        for f in fing:
+            pts = [WP[n('%s_0%d_%s' % (f, k, s))].copy() for k in (1, 2, 3)]
+            pts.append(pts[2] + (pts[2] - pts[1]) * 0.9)
+            us.append((pts[0] - C) @ u)
+            for k, mx in ((0, 95.0), (1, 105.0), (2, 85.0)):
+                piv = pts[k]; best = mx
+                for a in np.arange(-25.0, mx + 0.1, 1.0):
+                    q = qaxis(u, a)
+                    # článek se ohýbá, dokud jeho konec nedosedne na násadu (nebo by se do ní zařízl)
+                    seg = [piv + qrot(q, pts[k + 1] - piv) * w for w in np.linspace(0.3, 1.0, 6)]
+                    if dist(seg[-1]) <= r + t or min(dist(p) for p in seg) < r + t - 0.004: best = a; break
+                best = max(best, (30.0, 55.0, 35.0)[k])   # nejmenší ohnutí: sevření vidět i zdálky
+                q = qaxis(u, best)
+                for m in range(k + 1, 4): pts[m] = piv + qrot(q, pts[m] - piv)
+                ang['%s_0%d_%s' % (f, k + 1, s)] = best
+        # střed násady podle skutečně sevřených prstů: prsty na ní leží (střední vzdálenost povrchu
+        # prstů od osy ≈ r + t), ale nezařezávají se do ní (nejmenší ≥ 0.85 r)
+        own = {b_: qaxis(u, d_) for b_, d_ in ang.items()}
+        R_, T_, D_, Pp = rig.pose(own)
+        bones = [n('%s_0%d_%s' % (f, k, s)) for f in fing for k in (2, 3)]
+        V = np.concatenate([qrot(D_[b_], P[top == b_] - WP[b_]) + Pp[b_] for b_ in bones])
+        e2 = np.cross(u, e1); Q = np.c_[(V - C) @ e1, (V - C) @ e2]
+        best = (1e9, 0.0, 0.0, 0.0)
+        for x in np.linspace(-0.03, 0.03, 31):
+            for y in np.linspace(-0.03, 0.03, 31):
+                d_ = np.hypot(Q[:, 0] - x, Q[:, 1] - y)
+                c_ = abs(np.median(d_) - (r + t)) + 4 * max(0.0, 0.85 * r - d_.min())
+                if c_ < best[0]: best = (c_, x, y, d_.min())
+        C = C + e1 * best[1] + e2 * best[2]
+        return {'ang': ang, 'off': C + u * float(np.mean(us)) - h0, 'r': r, 'hole': best[3], 'palm': palm, 't': t}
+
+    def grip_fingers(self, own, s, tool):
+        """prsty sevřené kolem násady nástroje, palec přes ně"""
+        a = self.ps.curl_axis[s]; w = self.wrap[(s, tool)]
+        for b, deg in w['ang'].items(): own[b] = qaxis(a, deg)
+        rig = self.rig
+        hand = rig.WP[rig.n('hand_' + s)]; mid = rig.WP[rig.n('middle_01_' + s)]
+        own['thumb_01_' + s] = qaxis(mid - hand, 30 if s == 'r' else -30)
+        own['thumb_02_' + s] = qaxis(a, 30)
+        own['thumb_03_' + s] = qaxis(a, 35)
 
     # ---------------- základní postoj
     def base(self, own, t=0.0, breath=True):
@@ -745,13 +824,13 @@ class Clips:
         axis = tw[:3] / (np.linalg.norm(tw[:3]) + 1e-12)
         return qmul(qaxis(axis, math.degrees(ang * share)), D_la)
 
-    def solve_arm(self, s, P, ov, target, pole, hand_D=None, palm=False, grip_axis=None):
+    def solve_arm(self, s, P, ov, target, pole, hand_D=None, palm=False, grip_axis=None, tool='scythe'):
         """IK paže: handslot (pravá) / dlaň (palm) / střed pěsti (grip_axis) / zápěstí do cíle; ov = override D"""
         rig = self.rig; n = rig.n
         ua, la, ha = n('upperarm_' + s), n('lowerarm_' + s), n('hand_' + s)
         root = P[ua]
         if grip_axis is not None:
-            off = self.fist_off[s]; r_ua = rig.WP[la] - rig.WP[ua]; r_la = rig.WP[ha] - rig.WP[la]
+            off = self.wrap[(s, tool)]['off']; r_ua = rig.WP[la] - rig.WP[ua]; r_la = rig.WP[ha] - rig.WP[la]
             hD = np.array([0, 0, 0, 1.0]); wrist = target - off
             for _ in range(6):
                 elbow = ik2(root, wrist, self.l_ua[s], self.l_la[s], pole)
@@ -794,7 +873,7 @@ class Clips:
     def hold_pose(self, own, tool):
         """pravá ruka drží nástroj svisle u boku (předpočítané rotace paže z make_grips)"""
         for k, v in self.hold_own.items(): own[k] = v
-        self.ps.curl(own, 'r', 1.0, 1.0)
+        self.grip_fingers(own, 'r', tool)
 
     def hold(self, t, tool):
         own = self.base({}, t)
@@ -821,36 +900,37 @@ class Clips:
         if ph < 0.62: return -1 + 2 * (0.5 - 0.5 * math.cos(math.pi * ph / 0.62))
         return 1 - 2 * (0.5 - 0.5 * math.cos(math.pi * (ph - 0.62) / 0.38))
 
-    def mow_body(self, s):
+    def mow_body(self, s, tool='scythe'):
         ps = self.ps; own = {}
         twist = 34 * s
-        own['pelvis'] = qmul(qaxis(Y, twist * 0.35), qaxis(X, 6))
-        own['spine_01'] = qmul(qaxis(Y, twist * 0.25), qaxis(X, 16))
-        own['spine_02'] = qmul(qaxis(Y, twist * 0.2), qaxis(X, 12))
-        own['spine_03'] = qmul(qaxis(Y, twist * 0.15), qaxis(X, 4))
-        own['neck_01'] = qmul(qaxis(Y, -twist * 0.45), qaxis(X, -14))
+        # relativně vzpřímený postoj, uvolněná ramena (dolní rukojeť ve výšce kyčle)
+        own['pelvis'] = qmul(qaxis(Y, twist * 0.35), qaxis(X, 4))
+        own['spine_01'] = qmul(qaxis(Y, twist * 0.25), qaxis(X, 8))
+        own['spine_02'] = qmul(qaxis(Y, twist * 0.2), qaxis(X, 6))
+        own['spine_03'] = qmul(qaxis(Y, twist * 0.15), qaxis(X, 2))
+        own['neck_01'] = qmul(qaxis(Y, -twist * 0.45), qaxis(X, -6))
         step = 0.5 + 0.5 * s
         ps.legs(own, 'l', 16 + 4 * step, 26, -8, abd=9)
         ps.legs(own, 'r', 2 - 4 * step, 22, -10, abd=2)
-        ps.curl(own, 'r', 1.0, 1.0); ps.curl(own, 'l', 1.0, 1.0)
+        self.grip_fingers(own, 'r', tool); self.grip_fingers(own, 'l', tool)
         return own
 
-    def mow_tool(self, P, s, tool='scythe'):
+    def mow_tool(self, P, s, tool='scythe', dyaw=0.0, de=0.0):
         """poloha úchopu (pravá ruka) a natočení kosy pro fázi švihu s ∈ [-1, 1]"""
         n = self.rig.n; H = self.height; k = self.grips[tool]['k']; cfg = TOOLCFG[tool]
         yaw = math.radians(50 * s - 12)
         fwd = np.array([math.sin(yaw), 0, math.cos(yaw)]); left = np.array([math.cos(yaw), 0, -math.sin(yaw)])
         pel = P[n('pelvis')]
         h = 0.50 * H
-        grip = np.array([pel[0], h, pel[2]]) + fwd * 0.50 * H / 2.04 - left * 0.16 * H / 2.04
+        grip = np.array([pel[0], h, pel[2]]) + fwd * 0.46 * H / 2.04 - left * 0.16 * H / 2.04
         sh = P[n('upperarm_r')]; reach = (self.l_ua['r'] + self.l_la['r']) * 0.97 + 0.10 * H / 2.04
         d = grip - sh
         if np.linalg.norm(d) > reach: grip = sh + d / np.linalg.norm(d) * reach
         h = grip[1]
-        reach = (0.95 - cfg['work_grip'][1]) * k
+        reach = (BLADE_END - cfg['work_grip'][1]) * k
         tip_h = 0.04 * H / 1.8
-        e = math.asin(max(-0.95, min(0.95, (h - tip_h) / reach)))
-        az = yaw - math.radians(40)
+        e = math.asin(max(-0.95, min(0.95, (h - tip_h) / reach))) + math.radians(de)
+        az = yaw - math.radians(40) + math.radians(dyaw)
         down = np.array([math.sin(az) * math.cos(e), -math.sin(e), math.cos(az) * math.cos(e)])
         side = np.array([math.cos(az), 0, -math.sin(az)])
         return grip, self.frame_tool(down, side, tool)
@@ -859,27 +939,46 @@ class Clips:
         """sečení: trup se otáčí zprava doleva, ostří těsně nad zemí, pravá ruka na prostřední rukojeti, levá na horní"""
         rig = self.rig; n = rig.n
         s = self.mow_state(t / period % 1.0)
-        own = self.mow_body(s)
+        own = self.mow_body(s, tool)
         R, T, D, P = self.finish(own)
+        # levá ruka musí dosáhnout na horní rukojeť: kosa se případně pootočí kolem pravé ruky
+        k = self.grips[tool]['k']; off_l = self.wrap[('l', tool)]['off']
+        pole_l = P[n('upperarm_l')] + np.array([0.6, -0.3, 0.2])
+        def left_err(gr, R_):
+            top = gr + qrot(R_, (TOOLCFG[tool]['work_left'] - TOOLCFG[tool]['work_grip']) * k)
+            ov = self.solve_arm('l', P, {}, top, pole_l, grip_axis=qrot(R_, TOOLCFG[tool]['left_axis']), tool=tool)
+            R2, T2, D2, P2 = self.finish(own, ov)
+            h = n('hand_l')
+            # horní rukojeť musí zůstat před trupem (ne v břiše)
+            front = (top - P[n('spine_02')])[2] - 0.22 * self.height / 2.04
+            return np.linalg.norm(P2[h] + qrot(D2[h], off_l) - top) + max(0.0, -front)
         grip, Rt = self.mow_tool(P, s, tool)
+        if left_err(grip, Rt) > 0.01:
+            best = None
+            for dy in range(-40, 41, 8):
+                for de in range(-24, 13, 4):
+                    g2, R2 = self.mow_tool(P, s, tool, dy, de)
+                    cost = left_err(g2, R2) * 100 + abs(dy) * 0.01 + abs(de) * 0.015
+                    if best is None or cost < best[0]: best = (cost, g2, R2)
+            grip, Rt = best[1], best[2]
         slot, Rs = self.slot_for(grip, Rt, tool, 'work')
         ov = {}
         self.solve_arm('r', P, ov, slot, P[n('upperarm_r')] + np.array([-0.5, -0.3, -0.2]), self.hand_for_tool(Rt, tool, 'work'))
         top = grip + qrot(Rt, (TOOLCFG[tool]['work_left'] - TOOLCFG[tool]['work_grip']) * self.grips[tool]['k'])
-        self.solve_arm('l', P, ov, top, P[n('upperarm_l')] + np.array([0.6, -0.3, 0.2]), grip_axis=qrot(Rt, TOOLCFG[tool]['left_axis']))
+        self.solve_arm('l', P, ov, top, P[n('upperarm_l')] + np.array([0.6, -0.3, 0.2]), grip_axis=qrot(Rt, TOOLCFG[tool]['left_axis']), tool=tool)
         return self.finish(own, ov)
 
     def fork_state(self, ph):
         return bump(ph, 0.25, 0.12), bump(ph, 0.62, 0.11)
 
-    def fork_body(self, dip, lift):
+    def fork_body(self, dip, lift, tool='pitchfork'):
         ps = self.ps; own = {}
         own['spine_01'] = qmul(qaxis(X, 14 + 18 * dip - 8 * lift), qaxis(Y, 22 * lift - 10))
         own['spine_02'] = qmul(qaxis(X, 8 + 10 * dip), qaxis(Y, 10 * lift - 5))
         own['neck_01'] = qaxis(X, -10 - 14 * dip)
         ps.legs(own, 'l', 22 + 12 * dip, 22 + 30 * dip, -10 - 6 * dip, abd=8)
         ps.legs(own, 'r', 4 + 10 * dip, 16 + 30 * dip, -12 - 6 * dip, abd=2)
-        ps.curl(own, 'r', 1.0, 1.0); ps.curl(own, 'l', 1.0, 1.0)
+        self.grip_fingers(own, 'r', tool); self.grip_fingers(own, 'l', tool)
         return own
 
     def fork_tool(self, P, dip, lift, tool='pitchfork'):
@@ -900,14 +999,14 @@ class Clips:
         """nabírání vidlemi: předklon, hroty k zemi, zvednutí a hod doleva"""
         rig = self.rig; n = rig.n
         dip, lift = self.fork_state(t / period % 1.0)
-        own = self.fork_body(dip, lift)
+        own = self.fork_body(dip, lift, tool)
         R, T, D, P = self.finish(own)
         grip, Rt = self.fork_tool(P, dip, lift, tool)
         slot, Rs = self.slot_for(grip, Rt, tool, 'work')
         ov = {}
         self.solve_arm('r', P, ov, slot, P[n('upperarm_r')] + np.array([-0.5, -0.3, -0.3]), self.hand_for_tool(Rt, tool, 'work'))
         other = grip + qrot(Rt, (TOOLCFG[tool]['work_left'] - TOOLCFG[tool]['work_grip']) * self.grips[tool]['k'])
-        self.solve_arm('l', P, ov, other, P[n('upperarm_l')] + np.array([0.5, -0.5, -0.1]), grip_axis=qrot(Rt, TOOLCFG[tool]['left_axis']))
+        self.solve_arm('l', P, ov, other, P[n('upperarm_l')] + np.array([0.5, -0.5, -0.1]), grip_axis=qrot(Rt, TOOLCFG[tool]['left_axis']), tool=tool)
         return self.finish(own, ov)
 
 
@@ -915,13 +1014,43 @@ class Clips:
 # hold = nesení (pěst kolem násady, nástroj svisle), work = práce (kosa: prostřední rukojeť, vidle: konec násady)
 TOOLCFG = {
     # *_axis = směr násady v místě úchopu (souřadnice modelu nástroje): pěst ji obepíná
-    'scythe': {'len': 1.90, 'hold_up': +1, 'hold_grip': np.array([0.335, 0.0, 0.0]), 'work_sign': +1,
-               'work_grip': np.array([0.335, -0.62, 0.0]), 'work_left': np.array([0.45, -0.85, 0.0]),
-               'hold_axis': Y, 'work_axis': Y, 'left_axis': X},
+    # kosa: při nesení pěst kolem kosiště nad dolní rukojetí (konec kosiště na zemi); při sečení pravá ruka na dolní rukojeti
+    # (kolík ve výšce kyčle), levá na horní rukojeti (o předloktí dál) – obě rukojeti míří +X
+    'scythe': {'len': 1.90, 'hold_up': +1, 'hold_grip': np.array([0.31, 0.25, 0.0]), 'work_sign': +1,
+               'work_grip': np.array([0.465, -0.005, 0.0]), 'work_left': np.array([0.465, -0.485, 0.0]),
+               'hold_axis': Y, 'work_axis': X, 'left_axis': X},
     'pitchfork': {'len': 1.50, 'hold_up': -1, 'hold_grip': np.array([0.0, 0.0, -0.077]), 'work_sign': -1,
                   'work_grip': np.array([0.0, 0.80, -0.077]), 'work_left': np.array([0.0, 0.54, -0.077]),
                   'hold_axis': Y, 'work_axis': Y, 'left_axis': Y},
 }
+
+
+SNATH_VERSION = 1
+SNATH_END = -0.575                                     # horní konec kosiště po úpravě (jednotky modelu kosy)
+SNATH_STRETCH = 1.33
+BLADE_END = 0.951 + 0.64 * (SNATH_STRETCH - 1)          # konec u čepele
+
+
+def shorten_snath():
+    """kosiště podle skutečné kosy: dolní rukojeť ve výšce kyčle a čepel na zemi (spodní úsek kosiště
+    prodloužen o 1/3), horní rukojeť ~48 cm nad dolní („aspoň na délku předloktí“, původně ~85 cm).
+    Rukojeti a čepel se jen posouvají, tvar se nemění."""
+    path = os.path.join(TOOLS, 'scythe.glb'); g = GLB(path)
+    ex = g.j.setdefault('asset', {}).setdefault('extras', {})
+    if ex.get('lef_snath') == SNATH_VERSION: return
+    prim = g.j['meshes'][0]['primitives'][0]; ia = prim['attributes']['POSITION']
+    P = g.acc(ia).astype(float); y = P[:, 1].copy()
+    # spodní úsek (mezi dolní rukojetí a čepelí) natáhnout, čepel posunout
+    m = (y >= 0.06) & (y < 0.70); P[m, 1] = 0.06 + (y[m] - 0.06) * SNATH_STRETCH
+    m = y >= 0.70; P[m, 1] = y[m] + 0.64 * (SNATH_STRETCH - 1)
+    # horní úsek zkrátit, horní rukojeť s koncem posunout
+    m = (y < -0.30) & (y >= -0.775); P[m, 1] = -0.30 + (y[m] + 0.30) * (0.10 / 0.475)
+    m = y < -0.775; P[m, 1] = y[m] + 0.375
+    g.write_acc(ia, P.astype(np.float32))
+    a = g.j['accessors'][ia]; a['min'] = [float(v) for v in P.min(0)]; a['max'] = [float(v) for v in P.max(0)]
+    ex['lef_snath'] = SNATH_VERSION
+    g.save(path)
+    print('kosiště upraveno')
 
 
 def make_grips(rig, char_fit):
@@ -938,7 +1067,7 @@ def make_grips(rig, char_fit):
     R, T, D, P = rig.pose(own)
     target = clips.hold_target(P)
     ov = clips.solve_arm('r', P, {}, target, P[n('upperarm_r')] + np.array([-0.4, -0.3, -0.5]), grip_axis=Y)
-    clips.ps.curl(own, 'r', 1.0, 1.0)
+    clips.grip_fingers(own, 'r', 'scythe')
     R, T, D, P = rig.pose(own, ov)
     par = lambda nm: D[rig.par[n(nm)]]
     clips.hold_own = {'upperarm_r': qmul(qinv(par('upperarm_r')), ov['upperarm_r']),
@@ -947,11 +1076,13 @@ def make_grips(rig, char_fit):
     hs = n('handslot.r'); Rs = qmul(D[hs], rig.WR[hs])
     for tool, c in TOOLCFG.items():
         k = grips[tool]['k']
-        Rt = np.array([0, 0, 0, 1.0]) if c['hold_up'] > 0 else qaxis(Z, 180)
+        # kosa: rukojeti míří dopředu (ne do stehna), ostří dozadu
+        Rt = qaxis(Y, -90) if c['hold_up'] > 0 else qaxis(Z, 180)
         gp = c['hold_grip'].copy()
-        bottom = -0.95 if c['hold_up'] > 0 else 0.95
-        gp[1] = bottom + c['hold_up'] * (target[1] - 0.01) / k
-        gp[1] = max(-0.85, min(0.85, gp[1]))
+        if not c.get('hold_fixed'):
+            bottom = SNATH_END if c['hold_up'] > 0 else 0.95
+            gp[1] = bottom + c['hold_up'] * (target[1] - 0.01) / k
+            gp[1] = max(-0.85, min(0.85, gp[1]))
         c['hold_grip'] = gp
         O = target - qrot(Rt, gp * k)
         grips[tool]['hold'] = {'q': qmul(qinv(Rs), Rt), 'p': qrot(qinv(Rs), O - P[hs])}
@@ -961,7 +1092,7 @@ def make_grips(rig, char_fit):
             own = clips.mow_body(0.0); R, T, D, P = clips.finish(own); grip, Rt = clips.mow_tool(P, 0.0, tool)
         else:
             own = clips.fork_body(0.5, 0.0); R, T, D, P = clips.finish(own); grip, Rt = clips.fork_tool(P, 0.5, 0.0, tool)
-        ov = clips.solve_arm('r', P, {}, grip, P[n('upperarm_r')] + np.array([-0.5, -0.3, -0.2]), grip_axis=qrot(Rt, TOOLCFG[tool]['work_axis']))
+        ov = clips.solve_arm('r', P, {}, grip, P[n('upperarm_r')] + np.array([-0.5, -0.3, -0.2]), grip_axis=qrot(Rt, TOOLCFG[tool]['work_axis']), tool=tool)
         R, T, D, P2 = clips.finish(own, ov)
         Rs = qmul(D[hs], rig.WR[hs])
         O = grip - qrot(Rt, TOOLCFG[tool]['work_grip'] * grips[tool]['k'])
@@ -1182,6 +1313,7 @@ if __name__ == '__main__':
         i = args.index('--preview'); prev = args[i + 1]; del args[i:i + 2]
     only_preview = '--only-preview' in args
     args = [a for a in args if a != '--only-preview']
+    if not only_preview: shorten_snath()
     for m in (args or MODELS):
         if only_preview: render_preview(m, prev)
         else: process(m, prev)
