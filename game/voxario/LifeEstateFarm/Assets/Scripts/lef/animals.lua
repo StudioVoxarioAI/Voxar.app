@@ -6,7 +6,8 @@
 --     z poloviny napasou sama. Nenakrmené zvíře nedává mléko ani vlnu a prase nepřibírá
 --   * užitek: kráva a koza mléko (dojení [E] u zvířete), ovce vlna (stříhání, když je dost dlouhá),
 --     prase přibírá a prodává se živé podle váhy; mléko a vlna se prodávají ve výkupně
---   * pes Rek: chodí s hráčem, sedne si, když stojíš, [E] pohladit; když jedeš strojem, počká a pak přiběhne
+--   * pes Rek: hlídá statek (courá se kolem boudy); [E] u psa = „pojď se mnou“ / „zůstaň na statku“;
+--     když jde s tebou a jedeš strojem, počká a pak přiběhne
 local world = require("lef.world")
 local items = require("lef.items")
 local inventory = require("lef.inventory")
@@ -108,6 +109,7 @@ function M.BuildPasture()
         end
     end
     M.fence = _G.world.instances("Models/farm/fence.glb", pts, { distance = 400, collider = "capsule", radius = 0.12, height = 1.4 })
+    M.fenceWall = world.FenceWall(pts, 3.0)
 end
 
 -- výběh slepic: pletivo s brankou
@@ -128,6 +130,7 @@ function M.BuildRun()
         end
     end
     M.runFence = _G.world.instances("Models/farm/wire_fence.glb", pts, { distance = 300, collider = "capsule", radius = 0.06, height = 1.25 })
+    M.runWall = world.FenceWall(pts, 3.0, 0.1, 1.2)
 end
 
 -- ------------------------------------------------------------------ zvířata
@@ -377,9 +380,16 @@ function M.Interaction(day)
         return info .. (a.hungry > 0 and " – má hlad" or (a.k.product and " – užitek zítra" or "")), nil
     end
     if M.dog and (M.dog.x - px) ^ 2 + (M.dog.z - pz) ^ 2 < 2.2 * 2.2 then
-        return "[E] Pohladit psa " .. M.DOG_NAME, function()
-            M.dog.happyT = 3.5
-            M.log(M.DOG_NAME .. " vrtí ocasem.", "#cfe3b8")
+        -- [E] pohladit a zároveň říct, jestli má jít s tebou, nebo hlídat statek
+        if M.dogFollow then
+            return "[E] " .. M.DOG_NAME .. ", zůstaň na statku", function()
+                M.dogFollow = false; M.dog.happyT = 2.0; M.dog.wanderT = 0
+                M.log(M.DOG_NAME .. " zůstane hlídat statek.", "#cfe3b8")
+            end
+        end
+        return "[E] Pohladit psa – " .. M.DOG_NAME .. ", pojď se mnou", function()
+            M.dogFollow = true; M.dog.happyT = 2.5
+            M.log(M.DOG_NAME .. " vrtí ocasem a jde s tebou.", "#cfe3b8")
         end
     end
 end
@@ -524,14 +534,74 @@ function M.SpawnDog(x, z, yaw)
     play(M.dog, "Idle")
 end
 
+-- pes bez povelu „pojď se mnou“ zůstává na statku: courá se kolem boudy, sedí, leží, kouká na pána
+M.DOG_ROAM = 11      -- poloměr toulání kolem místa před boudou (m)
+local function dogHome(d, dt, px, pz, feet)
+    local hx, hz = world.ToWorld("doghouse", 0, 2.5)
+    local hd2 = (d.x - hx) ^ 2 + (d.z - hz) ^ 2
+    if hd2 > 70 * 70 and (px - d.x) ^ 2 + (pz - d.z) ^ 2 > 50 * 50 then
+        d.x, d.z = hx, hz; d.tx = nil                  -- daleko od statku a mimo dohled: je zpátky doma
+    end
+    d.wanderT = (d.wanderT or 0) - dt
+    if not d.tx or d.wanderT <= 0 then
+        -- nový cíl: kousek k pánovi, pokud je na dvoře, jinak náhodné místo u boudy; cesta nesmí vést přes překážku
+        for _ = 1, 6 do
+            local tx, tz
+            local pd = sqrt((px - hx) ^ 2 + (pz - hz) ^ 2)
+            if pd < M.DOG_ROAM + 6 and random() < 0.6 then
+                local k = min(1, M.DOG_ROAM / max(pd, 0.01)) * (0.6 + random() * 0.3)
+                tx, tz = hx + (px - hx) * k + (random() - 0.5) * 2, hz + (pz - hz) * k + (random() - 0.5) * 2
+            else
+                local a, r = random() * math.pi * 2, sqrt(random()) * M.DOG_ROAM
+                tx, tz = hx + sin(a) * r, hz + cos(a) * r
+            end
+            local dx, dz = tx - d.x, tz - d.z
+            local len = sqrt(dx * dx + dz * dz)
+            local hit = len > 0.2 and physics.raycast(d.x, d.y + 0.45, d.z, dx / len, 0, dz / len, len + 0.5, d.id)
+            if not (hit and hit.distance and hit.entity ~= player.body) then d.tx, d.tz = tx, tz; break end
+        end
+        d.tx, d.tz = d.tx or hx, d.tz or hz
+        d.wanderT = 6 + random() * 10
+        d.restT = 2 + random() * 4
+    end
+    local dx, dz = d.tx - d.x, d.tz - d.z
+    local dist = sqrt(dx * dx + dz * dz)
+    local speed = 0
+    if dist > 0.4 then speed = hd2 > (M.DOG_ROAM + 8) ^ 2 and 3.0 or 1.1 end
+    if speed > 0 then
+        d.yaw = d.yaw + (((deg(atan(dx, dz))) - d.yaw + 540) % 360 - 180) * (1 - exp(-6 * dt))
+        local step = min(dist, speed * dt)
+        d.x, d.z = d.x + dx / dist * step, d.z + dz / dist * step
+        d.idleT = 0
+    else
+        d.idleT = (d.idleT or 0) + dt
+        if (px - d.x) ^ 2 + (pz - d.z) ^ 2 < 15 * 15 then
+            local diff = (deg(atan(px - d.x, pz - d.z)) - d.yaw + 540) % 360 - 180
+            d.yaw = d.yaw + diff * (1 - exp(-3 * dt))
+        end
+    end
+    d.v = d.v + (speed - d.v) * (1 - exp(-8 * dt))
+    d.y = world.Ground(d.x, d.z, max(feet, world.Height(d.x, d.z)) + 1.2)
+    entity.set_position(d.id, d.x, d.y, d.z)
+    entity.set_rotation(d.id, 0, d.yaw, 0)
+    if d.happyT and d.happyT > 0 then d.happyT = d.happyT - dt; play(d, "Idle_Happy")
+    elseif d.v > 2.2 then play(d, "Trot", d.v / M.DOG_REF.Trot)
+    elseif d.v > 0.25 then play(d, "Walk", max(0.5, d.v / M.DOG_REF.Walk))
+    elseif d.idleT > 9 then play(d, "Lie", 1, 0.8)
+    elseif d.idleT > 3 then play(d, "Sit")
+    else play(d, "Idle") end
+    return true
+end
+
 local function updateDog(dt, driving, night)
     local d = M.dog
     if not d then return end
     local px, py, pz = player.Pos()
     local feet = py - 1.0
-    -- v noci, když je hráč doma na statku, spí pes v boudě
+    -- v noci spí pes v boudě
     local dh = world.buildings and world.buildings.doghouse
-    if night and dh and not driving and (px - dh.x) ^ 2 + (pz - dh.z) ^ 2 < 45 * 45 and not M.dogFollow then
+    -- (pes, který jde s hráčem, jde spát, jen když je hráč v noci doma; jinak spí v boudě vždy)
+    if night and dh and (not M.dogFollow or (not driving and (px - dh.x) ^ 2 + (pz - dh.z) ^ 2 < 45 * 45)) then
         local ix, iz = world.ToWorld("doghouse", 0, -0.05)
         local ox, oz = world.ToWorld("doghouse", 0, 1.6)
         local tx, tz = d.inKennel and ix or ox, d.inKennel and iz or oz
@@ -558,7 +628,7 @@ local function updateDog(dt, driving, night)
         d.inKennel = nil; d.sleeping = nil
         d.x, d.z = world.ToWorld("doghouse", 0, 1.4)
     end
-    if driving then
+    if driving and M.dogFollow then
         -- čeká, sedí; když se stroj vzdálí, běží za ním jen kousek, pak sedí na místě
         d.waiting = true
         play(d, "Sit")
@@ -572,6 +642,7 @@ local function updateDog(dt, driving, night)
         M.log(M.DOG_NAME .. " přiběhl za tebou.", "#cfe3b8")
     end
     d.waiting = false
+    if not M.dogFollow and dh and dogHome(d, dt, px, pz, feet) then return end
     -- rychlost hráče z posunu
     local ps = 0
     if d.lpx then ps = sqrt((px - d.lpx) ^ 2 + (pz - d.lpz) ^ 2) / max(dt, 1e-3) end
@@ -721,7 +792,7 @@ function M.Serialize()
     for _, a in ipairs(M.list) do
         out.list[#out.list + 1] = { kind = a.kind, x = a.x, z = a.z, yaw = a.yaw, product = a.product, hungry = a.hungry, weight = a.weight }
     end
-    if M.dog then out.dog = { x = M.dog.x, z = M.dog.z, yaw = M.dog.yaw } end
+    if M.dog then out.dog = { x = M.dog.x, z = M.dog.z, yaw = M.dog.yaw, follow = M.dogFollow and true or false } end
     return out
 end
 
@@ -739,7 +810,13 @@ function M.Deserialize(d, px, pz)
             end
         end
     end
-    M.SpawnDog((px or 0) + 1.5, (pz or 0) + 1.5, 0)
+    M.dogFollow = type(d) == "table" and type(d.dog) == "table" and d.dog.follow == true
+    if M.dogFollow or not (world.buildings and world.buildings.doghouse) then
+        M.SpawnDog((px or 0) + 1.5, (pz or 0) + 1.5, 0)
+    else
+        local hx, hz = world.ToWorld("doghouse", 0, 2.5)
+        M.SpawnDog(hx, hz, 0)
+    end
 end
 
 -- start nové hry: pes a dvě kozy (ať je výběh od začátku živý)
@@ -750,6 +827,7 @@ function M.NewGame(px, pz)
     for _ = 1, 2 do local x, z = randomSpot(); spawn("goat", x, z, random() * 360) end
     for _ = 1, 3 do local x, z = randomSpot("hen"); spawn("hen", x, z, random() * 360) end
     M.fedDay = 1
+    M.dogFollow = false
     M.SpawnDog(px + 1.5, pz + 1.5, 0)
 end
 

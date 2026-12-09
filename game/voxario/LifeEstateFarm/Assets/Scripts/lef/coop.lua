@@ -1,4 +1,6 @@
--- Kooperace: hra s přítelem v místní síti (nebo přes zadanou IP). Hostuje ji přímo počítač hráče – žádný server.
+-- Kooperace: hra s přítelem v místní síti. Hostuje ji přímo počítač hráče – žádný server.
+--   Hostitel dostane náhodný kód hry (např. K7Q-2MX-9AB); přítel zadá jen kód, ne IP adresu. Kód v sobě nese
+--   adresu hostitele v síti (místní síť nebo VPN jako Tailscale/ZeroTier) a náhodnou část, kterou hostitel ověří.
 --   Hostitel: jeho svět je ten pravý (ukládá ho), počítá čas, počasí, zvířata, peníze a seno ve stodole.
 --   Spoluhráč: dostane při připojení celý stav statku, hraje svou postavou (inventář a potřeby si ukládá u sebe),
 --   změny peněz a stodoly posílá hostiteli jako rozdíly. Sečení, řádky, kolečko, stroje a vleky si hráči posílají
@@ -196,6 +198,7 @@ local function applyPos(id, m)
         b.x, b.z, b.yaw = m.b[1], m.b[2], m.b[3]
         b.hay, b.grass = m.b[4], m.b[5]
         b.netHeld = m.b[6] == 1 and id or nil
+        b.netPitch = tonumber(m.b[7])
         if b.held and b.netHeld then b.held = false end
         applying = true; farm.UpdateBarrowFill(); applying = false
     end
@@ -253,7 +256,7 @@ local function myPos()
     end
     local b = farm.barrow
     if b and (b.held or M.barrowDirty) then
-        m.b = { r1(b.x), r1(b.z), floor(b.yaw or 0), r1(b.hay), r1(b.grass), b.held and 1 or 0 }
+        m.b = { r1(b.x), r1(b.z), r1(b.yaw or 0), r1(b.hay), r1(b.grass), b.held and 1 or 0, r1(b.pitch or 0) }
         M.barrowDirty = false
     end
     -- pes hostitele běhá za hostitelem; ostatní ho vidí
@@ -329,18 +332,82 @@ local function applyShared(m, from)
     end
 end
 
+-- ------------------------------------------------------------------ kód hry (místo IP adresy)
+local ALPHA = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"   -- 32 znaků bez 0/O a 1/I (nejdou splést)
+local P32 = 4294967296
+
+local function ipParts(ip)
+    local a, b, c, d = tostring(ip or ""):match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+    a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+    if not (a and a < 256 and b < 256 and c < 256 and d < 256) then return nil end
+    return a, b, c, d
+end
+
+-- adresa pro kód: přednost má místní síť, pak VPN (100.x Tailscale), pak cokoli IPv4
+local function pickAddress(list)
+    local best, score = nil, -1
+    for _, ip in ipairs(list or {}) do
+        local a, b = ipParts(ip)
+        if a and a ~= 127 then
+            local sc = (a == 192 and b == 168) and 5 or a == 10 and 4 or (a == 172 and b >= 16 and b < 32) and 3
+                or a == 100 and 2 or 1
+            if sc > score then best, score = ip, sc end
+        end
+    end
+    return best or "127.0.0.1"
+end
+
+function M.EncodeCode(ip, r)
+    local a, b, c, d = ipParts(ip)
+    if not a then return nil end
+    local n = ((a * 256 + b) * 256 + c) * 256 + d
+    local v = ((r % 1024) * P32 + n) * 8 + (a + b + c + d + r) % 8      -- 45 bitů = 9 znaků
+    local out = {}
+    for i = 1, 9 do
+        local k = math.floor(v % 32)
+        out[10 - i] = ALPHA:sub(k + 1, k + 1)
+        v = math.floor(v / 32)
+    end
+    local t = table.concat(out)
+    return t:sub(1, 3) .. "-" .. t:sub(4, 6) .. "-" .. t:sub(7, 9)
+end
+
+-- "k7q 2mx-9ab" -> ip, normalizovaný kód | nil, chyba
+function M.DecodeCode(text)
+    local t = tostring(text or ""):upper():gsub("[^%w]", "")
+    if #t ~= 9 then return nil, "Kód má 9 znaků (např. K7Q-2MX-9AB)." end
+    local v = 0
+    for i = 1, 9 do
+        local k = ALPHA:find(t:sub(i, i), 1, true)
+        if not k then return nil, "V kódu je neplatný znak „" .. t:sub(i, i) .. "“." end
+        v = v * 32 + (k - 1)
+    end
+    local chk = math.floor(v % 8); v = math.floor(v / 8)
+    local n = math.floor(v % P32); local r = math.floor(v / P32)
+    local d = n % 256; n = math.floor(n / 256)
+    local c = n % 256; n = math.floor(n / 256)
+    local b = n % 256; local a = math.floor(n / 256)
+    if (a + b + c + d + r) % 8 ~= chk then return nil, "Kód nesedí – zkontroluj ho, prosím." end
+    return string.format("%d.%d.%d.%d", a, b, c, d), t:sub(1, 3) .. "-" .. t:sub(4, 6) .. "-" .. t:sub(7, 9)
+end
+
+-- kód hry ze jména nalezené hry v místní síti ("Jan – statek  #K7Q-2MX-9AB")
+local function codeFromName(name)
+    return tostring(name or ""):match("#(%w%w%w%-%w%w%w%-%w%w%w)$")
+end
+M.CodeFromName = codeFromName
+
 -- ------------------------------------------------------------------ hostitel
 function M.Host()
     M.Leave()
-    local ok, err = lan.host(M.port, { name = (G.char and G.char.name or "Farmář") .. " – statek", game = GAME, max = 4 })
-    if not ok then log("Hru se nepodařilo hostovat: " .. tostring(err), "#ffb27a"); return false end
+    M.myAddress = pickAddress(lan.addresses())
+    M.code = M.EncodeCode(M.myAddress, math.random(0, 1023))
+    local ok, err = lan.host(M.port, { name = (G.char and G.char.name or "Farmář") .. " – statek  #" .. M.code, game = GAME, max = 4 })
+    if not ok then log("Hru se nepodařilo hostovat: " .. tostring(err), "#ffb27a"); M.code = nil; return false end
     M.role = "host"
     M.players = {}
     installHooks()
-    local addrs = lan.addresses() or {}
-    M.myAddress = addrs[1]
-    log(string.format("Hra je otevřená pro přítele. Ať se připojí z menu „Hrát s přítelem“%s.",
-        M.myAddress and (" na adresu " .. M.myAddress) or ""), "#e9c46a")
+    log("Hra je otevřená pro přítele. Kód hry: " .. M.code .. " – přítel ho zadá v menu „Hrát s přítelem“.", "#e9c46a")
     return true
 end
 
@@ -349,6 +416,10 @@ local function hostMessage(from, m)
     if m.t == "hello" then
         if m.v ~= VERSION then
             send({ t = "bye", why = "Jiná verze hry – aktualizujte oba Life Estate Farm." }, from)
+            lan.kick(from); return
+        end
+        if m.code and m.code ~= M.code then
+            send({ t = "bye", why = "Špatný kód hry – hostitel má jiný kód (hra se mezitím mohla otevřít znovu)." }, from)
             lan.kick(from); return
         end
         local hx, _, hz = player.Pos()
@@ -464,17 +535,30 @@ onAct = function(from, m)
 end
 
 -- ------------------------------------------------------------------ klient
+-- addr = kód hry (K7Q-2MX-9AB) nebo adresa (192.168.1.20[:port])
 function M.Join(addr, char)
     M.Leave()
-    addr = (addr or ""):gsub("%s", "")
-    local host, port = addr:match("^([^:]+):(%d+)$")
-    host = host or addr
-    if host == "" then M.status = "Zadej adresu hostitele (např. 192.168.1.20)."; return false end
+    addr = (addr or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local host, port, code
+    if addr:match("^[%d%.]+$") or addr:match("^[%d%.]+:%d+$") or addr:match("^[%a][%w%-%.]*%.[%a]+") then
+        host, port = addr:match("^([^:]+):(%d+)$")
+        host = host or addr
+    else
+        if addr == "" then M.status = "Zadej kód hry od přítele (např. K7Q-2MX-9AB)."; return false end
+        local ip, c = M.DecodeCode(addr)
+        if not ip then M.status = c; return false end
+        host, code = ip, c
+        -- v místní síti může mít hostitel jinou adresu, než je v kódu (víc síťovek): přednost má nalezená hra
+        for _, s in ipairs(lan.servers() or {}) do
+            if codeFromName(s.name) == c then host, port = s.address, s.port end
+        end
+    end
     local ok, err = lan.join(host, tonumber(port) or M.port)
     if not ok then M.status = "Připojení selhalo: " .. tostring(err); return false end
     M.role = "joining"
     M.joinChar = char
-    M.status = "Připojuji se k " .. host .. "…"
+    M.joinCode = code
+    M.status = code and ("Připojuji se ke hře " .. code .. "…") or ("Připojuji se k " .. host .. "…")
     M.joinT = os.time()
     return true
 end
@@ -589,7 +673,7 @@ function M.Update(dt)
         end
         if e.type == "connect" and M.role == "joining" then
             -- představit se hostiteli; ten odpoví celým stavem statku
-            lan.send({ t = "hello", v = VERSION, char = M.joinChar })
+            lan.send({ t = "hello", v = VERSION, char = M.joinChar, code = M.joinCode })
         elseif e.type == "message" then
             if M.role == "host" then hostMessage(e.peer, e.data) else clientMessage(e.data) end
         elseif e.type == "disconnect" then
@@ -610,12 +694,12 @@ function M.Update(dt)
         elseif e.type == "failed" then
             M.Leave()
             M.status = "Nepodařilo se připojit: " .. tostring(e.error or "hostitel neodpovídá") ..
-                ". Zkontroluj adresu a že má hostitel hru otevřenou (a povolenou ve firewallu)."
+                ". Zkontroluj kód a že má hostitel hru otevřenou (a povolenou ve firewallu)."
             return
         end
     end
     if M.role == "joining" and M.joinT and os.time() - M.joinT > 60 then
-        M.Leave(); M.status = "Hostitel neodpověděl. Zkontroluj adresu a firewall (port " .. M.port .. ")."
+        M.Leave(); M.status = "Hostitel neodpověděl. Zkontroluj kód a firewall (port " .. M.port .. ")."
     end
     if not M.Active() or G.mode ~= "play" then return end
     updatePlayers(dt)
@@ -662,7 +746,7 @@ function M.Leave()
     M.players = {}
     M.role = nil
     M.cuts = {}
-    M.ecoKey, M.wkey, M.byeWhy = nil, nil, nil
+    M.ecoKey, M.wkey, M.byeWhy, M.code, M.joinCode = nil, nil, nil, nil, nil
     clearHooks()
 end
 
@@ -716,7 +800,7 @@ function M.DrawLabels()
     end
     local sw = ui.screen()
     local lines = { (M.role == "host" and "Hostuješ" or "Hra s přítelem") .. " · hráčů " .. playerCount() }
-    if M.role == "host" and M.myAddress then lines[#lines + 1] = "Adresa pro přítele: " .. M.myAddress end
+    if M.role == "host" and M.code then lines[#lines + 1] = "Kód hry pro přítele: " .. M.code end
     for i, l in ipairs(lines) do ui.text(sw - 24, 120 + (i - 1) * 24, l, { align = "right", size = 18, color = "#cfe3b8", shadow = true }) end
 end
 
@@ -727,7 +811,7 @@ function M.DrawMenu(button)
     local list = creator.list or creator.LoadList()
     ui.rect(80, 80, 980, sh - 160, "#0f1411e8", 12)
     ui.font("h1"); ui.text(120, 110, "Hrát s přítelem", { size = 44, color = ACCENT }); ui.pop_font()
-    ui.text(120, 170, "Statek hostuje přímo tvůj počítač – žádný server. Přítel se připojí přes místní síť (nebo tvou IP adresu).",
+    ui.text(120, 170, "Statek hostuje přímo tvůj počítač – žádný server. Hostitel dostane kód hry, přítel ho jen opíše.",
         { size = 20, color = DIM, wrap = 900 })
     if #list == 0 then
         ui.text(120, 240, "Nejdřív si vytvoř postavu (Nová postava).", { size = 24, color = TEXT })
@@ -743,41 +827,42 @@ function M.DrawMenu(button)
     end
     -- hostovat
     ui.text(120, 300, "Hostovat můj statek", { size = 26, color = ACCENT })
-    ui.text(120, 334, "Hraješ své uložené hospodářství, přítel přijde na návštěvu a pomáhá. Ukládá se u tebe.", { size = 19, color = DIM })
+    ui.text(120, 334, "Hraješ své uložené hospodářství, přítel přijde na návštěvu a pomáhá. Kód hry uvidíš vpravo nahoře.", { size = 19, color = DIM })
     if button(120, 368, 300, 54, "Hostovat hru", true) then return { action = "host", char = c } end
-    -- připojit
+    -- připojit kódem
     ui.text(120, 450, "Připojit se k příteli", { size = 26, color = ACCENT })
     if M.role ~= "joining" and (not M.discT or game.time() - M.discT > 3) then
         M.discT = game.time()
         lan.discover(M.port, GAME)
     end
-    local servers = lan.servers() or {}
-    local y = 490
-    if #servers == 0 then
-        ui.text(120, y, "Hledám hry v místní síti…", { size = 20, color = DIM }); y = y + 40
+    ui.text(120, 488, "Kód hry od přítele:", { size = 20, color = DIM })
+    local joinNow = false
+    ui.window("Kód##lefcoop", 120, 518, 420, 56, { title = false, move = false, resize = false, background = false,
+        font = "body", font_size = 24 }, function()
+        ui.item_width(-1)
+        local t, _, enter = ui.input("##addr", M.addr or "", { hint = "např. K7Q-2MX-9AB", max = 64 })
+        M.addr = t
+        if enter then joinNow = true end
+    end)
+    if button(560, 518, 200, 50, M.role == "joining" and "Připojuji…" or "Připojit") or joinNow then
+        if M.role ~= "joining" then M.Join(M.addr, c) end
     end
+    -- hry nalezené v místní síti: stačí kliknout (kód se vezme z nalezené hry)
+    local servers = lan.servers() or {}
+    local y = 590
+    ui.text(120, y, #servers == 0 and "Hledám hry v místní síti…" or "Hry v místní síti:", { size = 20, color = DIM }); y = y + 34
     for _, s in ipairs(servers) do
-        local label = string.format("%s  ·  %d/%d hráčů  ·  %s", s.name, s.players, s.max, s.address)
+        local code = codeFromName(s.name)
+        local label = string.format("%s  ·  %d/%d hráčů", (s.name or ""):gsub("%s*#[%w%-]+$", ""), s.players, s.max)
         if button(120, y, 640, 50, label) and M.role ~= "joining" then
-            M.addr = s.address .. (s.port ~= M.port and (":" .. s.port) or "")
+            M.addr = code or (s.address .. (s.port ~= M.port and (":" .. s.port) or ""))
             M.Join(M.addr, c)
         end
         y = y + 60
         if y > sh - 300 then break end
     end
-    ui.text(120, y + 6, "nebo zadej adresu (IP hostitele):", { size = 20, color = DIM })
-    local joinNow = false
-    ui.window("Adresa##lefcoop", 120, y + 38, 420, 56, { title = false, move = false, resize = false, background = false,
-        font = "body", font_size = 24 }, function()
-        ui.item_width(-1)
-        local t, _, enter = ui.input("##addr", M.addr or "", { hint = "např. 192.168.1.20", max = 64 })
-        M.addr = t
-        if enter then joinNow = true end
-    end)
-    if button(560, y + 38, 200, 50, M.role == "joining" and "Připojuji…" or "Připojit") or joinNow then
-        if M.role ~= "joining" then M.Join(M.addr, c) end
-    end
-    if M.status then ui.text(120, y + 110, M.status, { size = 20, color = "#ffb27a", wrap = 880 }) end
+    y = math.max(y, 560)
+    if M.status then ui.text(120, y + 20, M.status, { size = 20, color = "#ffb27a", wrap = 880 }) end
     if button(120, sh - 140, 260, 52, "Zpět") then
         if M.role == "joining" then M.Leave() end
         M.status = nil
