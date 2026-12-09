@@ -74,6 +74,25 @@ local function perimeter(r, step, gap)
     return pts
 end
 
+-- plot: souvislá neviditelná stěna kapslí podél dílů plotu (kolize sloupků po 3 m nestačí – mezi nimi se dalo projít)
+-- pts = díly plotu {x, y, z, yaw, s}, len = délka dílu (m); kreslí se jen viditelné díly, stěna jen koliduje
+function M.FenceWall(pts, len, r, h)
+    local out = {}
+    local n = math.max(1, math.floor(len / 0.45 + 0.5))
+    for _, p in ipairs(pts) do
+        local a = math.rad(p[4] - 90)
+        local dx, dz = math.sin(a), math.cos(a)
+        for i = 0, n do
+            local s = (i / n - 0.5) * len
+            local x, z = p[1] + dx * s, p[3] + dz * s
+            out[#out + 1] = { x, M.Height(x, z), z, 0, 1 }
+        end
+    end
+    local id = W.instances("Models/farm/fence.glb", out, { distance = 1, shadow = false, collider = "capsule", radius = r or 0.15, height = h or 1.3 })
+    entity.set_visible(id, false)
+    return id
+end
+
 function M.BuildFarm()
     M.buildings = {}
     for _, b in ipairs(L.buildings) do
@@ -87,6 +106,7 @@ function M.BuildFarm()
         for _, p in ipairs(perimeter(m.rect, 3.0, 3.0)) do fences[#fences + 1] = p end
     end
     W.instances("Models/farm/fence.glb", fences, { distance = 400, collider = "capsule", radius = 0.12, height = 1.4 })
+    M.FenceWall(fences, 3.0)
     -- světla v domě (svítí večer a v noci) – teplé žárovky v místnostech
     local h = M.buildings.farmhouse
     local function lamp(lx, ly, lz, r)

@@ -92,6 +92,10 @@ orchard)
     noscript "$L"; done_ok "$L" "Samotest sadu nedoběhl"
     keys "$L" Sad "sad postaven" "zrání" "stromy s plody" "česání" "lis a kotel" "vyzvednutí" "ovoce do inventáře a výkup" \
         "konec sezóny" "ovoce na pultu" "výzvy v sadu" "sad po načtení" ;;
+barrow)
+    run barrow 600 1600x900 || fail "Hra skončila s chybou" "$L"
+    noscript "$L"; done_ok "$L" "Samotest kolečka nedoběhl"
+    keys "$L" Kolečko "kolečko stojí" "kolečko v rukou" ;;
 people)
     run people 900 1600x900 || fail "Hra skončila s chybou" "$L"
     noscript "$L"; done_ok "$L" "Samotest postav nedoběhl"

@@ -220,12 +220,15 @@ end
 local function containerLoad(c) return c.box.hay + c.box.grass + (c.box.grain or 0) end
 
 -- ------------------------------------------------------------------ kolečko
+local placeBarrowNow
 function M.SpawnBarrow(x, z, yaw, hay, grass)
     local y = world.Height(x, z)
-    M.barrow = { x = x, z = z, yaw = yaw or 0, hay = hay or 0, grass = grass or 0, held = false, groundY = y }
-    M.barrow.id = _G.world.spawn("Models/tools/wheelbarrow.glb", x, y + 0.36, z, { fit = 0.72, yaw = yaw or 0, name = "Kolečko" })
+    M.barrow = { x = x, z = z, yaw = yaw or 0, hay = hay or 0, grass = grass or 0, held = false, groundY = y, pitch = 0 }
+    -- anchor = false: počátek entity = střed modelu (s fit by engine dal do počátku spodek modelu a kolečko by viselo 36 cm nad zemí)
+    M.barrow.id = _G.world.spawn("Models/tools/wheelbarrow.glb", x, y + 0.36, z, { fit = 0.72, anchor = false, yaw = yaw or 0, name = "Kolečko" })
     M.barrow.fill = _G.world.spawn("Models/tools/hay_bale.glb", x, y + 0.6, z, { fit = 0.3, name = "Náklad kolečka" })
     M.UpdateBarrowFill()
+    placeBarrowNow()
 end
 
 function M.BarrowLoad() return M.barrow and (M.barrow.hay + M.barrow.grass) or 0 end
@@ -243,24 +246,103 @@ function M.UpdateBarrowFill()
     if M.OnBarrow then M.OnBarrow() end
 end
 
-local function placeBarrow(dt)
+-- Kolečko (Models/tools/wheelbarrow.glb, fit 0,72 m): v modelu míří kolo do +X, rukojeti do -X.
+-- Body v metrech v rovině modelu (x dopředu, y nahoru, počátek = střed modelu):
+local BW = { wheel = { 0.548, -0.3626 }, legs = { 0.0, -0.339 }, grip = { -0.652, 0.293 }, fill = -0.10 }   -- fill = dno korby (seno stojí spodkem)
+local GRIP_V = { BW.grip[1] - BW.wheel[1], BW.grip[2] - BW.wheel[2] }          -- kolo (dotyk) -> rukojeti
+local GRIP_LEN = sqrt(GRIP_V[1] ^ 2 + GRIP_V[2] ^ 2)
+local GRIP_ANG = math.atan(GRIP_V[2], GRIP_V[1])
+local grips = require("lef.grips")
+
+-- natočení entity: vybočení psi (model +X míří do (cos psi, -sin psi)) a náklon th kolem příčné osy kolečka
+-- (th < 0 = rukojeti nahoru); engine skládá Rz·Ry·Rx, proto rozklad
+local function setYawPitch(id, psi, th)
+    local p, t = rad(psi), rad(th)
+    local sb = math.max(-1, math.min(1, sin(p) * cos(t)))
+    local b = math.deg(math.asin(sb))
+    local c = math.deg(math.atan(sin(t), cos(p) * cos(t)))
+    local a = math.deg(math.atan(sin(p) * sin(t), cos(p)))
+    entity.set_rotation(id, a, b, c)
+end
+
+-- výška a vzdálenost úchopu rukou z generátoru animací (Farm_BarrowWalk) pro model hráče
+local function barrowGrip()
+    local model, h = player.ModelFor(player.appearance or {})
+    local g = grips[model] and grips[model].barrow
+    return (g and g.fwd or 0.17) * h, (g and g.up or 0.45) * h
+end
+
+-- poloha z bodu dotyku kola s terénem a náklonu
+local function fromWheel(b, cx, cz, hw, th, fx, fz)
+    local t = rad(th)
+    local wx = BW.wheel[1] * cos(t) - BW.wheel[2] * sin(t)
+    local wy = BW.wheel[1] * sin(t) + BW.wheel[2] * cos(t)
+    b.x, b.z, b.y = cx - fx * wx, cz - fz * wx, hw - wy
+end
+
+function placeBarrowNow(dt)
     local b = M.barrow
     if not b then return end
+    local function ground(x, z) return world.Ground(x, z, (b.groundY or world.Height(x, z)) + 1.0, player.body) end
     if b.held then
+        -- rukojeti v rukou (výška a vzdálenost z animace), kolo na zemi před hráčem
         local px, _, pz = player.Pos()
         local fx, fz = sin(rad(player.facing)), cos(rad(player.facing))
-        b.x, b.z = px + fx * 1.15, pz + fz * 1.15
-        b.yaw = player.facing + 90
+        local fwd, up = barrowGrip()
+        local gx, gz, gy = px + fx * fwd, pz + fz * fwd, (player.viewY or world.Height(px, pz)) + up
+        local hw, L, dh = gy - 0.6, GRIP_LEN * 0.9, 0.6
+        for _ = 1, 3 do
+            dh = math.max(0.05, math.min(GRIP_LEN - 0.01, gy - hw))
+            L = sqrt(GRIP_LEN * GRIP_LEN - dh * dh)
+            b.groundY = b.groundY or hw
+            hw = ground(gx + fx * L, gz + fz * L)
+        end
+        dh = math.max(0.05, math.min(GRIP_LEN - 0.01, gy - hw))
+        L = sqrt(GRIP_LEN * GRIP_LEN - dh * dh)
+        b.pitch = math.deg(math.atan(dh, -L) - GRIP_ANG)
+        b.yaw = player.facing - 90
+        fromWheel(b, gx + fx * L, gz + fz * L, hw, b.pitch, fx, fz)
+        b.groundY = hw
+    else
+        local p = rad(b.yaw or 0)
+        local fx, fz = cos(p), -sin(p)
+        if b.netHeld and b.netPitch then
+            -- veze ho spoluhráč: náklon od něj, kolo na zemi
+            local t = rad(b.netPitch)
+            local cx = b.x + fx * (BW.wheel[1] * cos(t) - BW.wheel[2] * sin(t))
+            local cz = b.z + fz * (BW.wheel[1] * cos(t) - BW.wheel[2] * sin(t))
+            local hw = ground(cx, cz)
+            b.pitch = b.netPitch
+            fromWheel(b, cx, cz, hw, b.pitch, fx, fz)
+            b.groundY = hw
+        else
+            -- stojí: kolo i nohy na terénu
+            local wxp, wzp = b.x + fx * BW.wheel[1], b.z + fz * BW.wheel[1]
+            local lxp, lzp = b.x + fx * BW.legs[1], b.z + fz * BW.legs[1]
+            local hw, hl = ground(wxp, wzp), ground(lxp, lzp)
+            local run = BW.wheel[1] - BW.legs[1]
+            local th = math.deg(math.atan(hw - hl, run) - math.atan(BW.wheel[2] - BW.legs[2], run))
+            b.pitch = th
+            fromWheel(b, wxp, wzp, hw, th, fx, fz)
+            b.groundY = math.min(hw, hl)
+        end
     end
-    -- povrch hledat jen kousek nad nohama / nad posledním místem (pod přístřeškem by paprsek shora trefil střechu)
-    local from = (b.held and player.viewY or b.groundY or world.Height(b.x, b.z)) + 1.0
-    local y = world.Ground(b.x, b.z, from, player.body)
-    b.groundY = y
-    entity.set_position(b.id, b.x, y + 0.36, b.z)
-    entity.set_rotation(b.id, b.held and -6 or 0, b.yaw, 0)
-    entity.set_position(b.fill, b.x, y + 0.62, b.z)
-    entity.set_rotation(b.fill, 0, b.yaw, 0)
+    entity.set_position(b.id, b.x, b.y, b.z)
+    setYawPitch(b.id, b.yaw, b.pitch)
+    local t = rad(b.pitch)
+    local p = rad(b.yaw)
+    entity.set_position(b.fill, b.x + cos(p) * -BW.fill * sin(t), b.y + BW.fill * cos(t), b.z - sin(p) * -BW.fill * sin(t))
+    setYawPitch(b.fill, b.yaw, b.pitch)
 end
+
+-- bod kolečka v metrech modelu (x dopředu ke kolu, y nahoru, z do strany) -> svět
+function M.BarrowPoint(mx, my, mz)
+    local b = M.barrow
+    local t, p = rad(b.pitch or 0), rad(b.yaw or 0)
+    local x, y = mx * cos(t) - my * sin(t), mx * sin(t) + my * cos(t)
+    return b.x + x * cos(p) + mz * sin(p), (b.y or 0) + y, b.z - x * sin(p) + mz * cos(p)
+end
+M.BarrowModel = BW
 
 function M.NearBarrow(r)
     if not M.barrow or M.barrow.netHeld then return false end
@@ -367,7 +449,7 @@ end
 -- ------------------------------------------------------------------ čas: schnutí, déšť, růst
 local accum, accHours = 0, 0
 function M.Update(dt, gameHours, weather)
-    placeBarrow(dt)
+    placeBarrowNow(dt)
     accum = accum + dt
     accHours = accHours + (gameHours or 0)
     if accum < 1.0 then return end

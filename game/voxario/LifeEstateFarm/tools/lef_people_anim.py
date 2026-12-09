@@ -23,11 +23,14 @@ TOOLS = os.path.join(HERE, '..', 'Assets', 'Models', 'tools')
 MODELS = ['man_work', 'man_casual', 'woman_work', 'woman_casual']
 FIX_VERSION = 1
 FINGER_VERSION = 2
+TORSO_VERSION = 3
 
 # úchop nářadí v pravé ruce: natočení nástroje vůči kosti handslot.r (stupně, pořadí jako engine: Rz*Ry*Rx)
 # a bod úchopu na nástroji (souřadnice modelu nástroje). Stejné hodnoty používá main.lua (G.GRIP).
 GRIP_POINT = {'scythe': np.array([0.0, 0.10, 0.0]), 'pitchfork': np.array([0.0, -0.35, 0.0])}
 TOOL_LEN = {'scythe': 1.70, 'pitchfork': 1.45}      # délka nástroje ve světě (m)
+# kolečko (Models/tools/wheelbarrow.glb ve hře, fit 0,72 m): rukojeti 0,522 m od sebe, poloměr 2,6 cm
+BARROW_SIDE_M, BARROW_R_M, BARROW_FWD_M = 0.261, 0.026, 0.30
 HANDLE_R = 0.026                                      # poloměr násady / rukojetí nástrojů (jednotky modelu nástroje)
 TOOL_RAW = 1.903                                      # výška modelů nástrojů v jejich jednotkách
 
@@ -307,6 +310,100 @@ def fix_weights(rig, P, I, J, W):
     return top, Wn, int(mask.sum())
 
 
+def strip_false_limb_weights(rig, P, I, J, W, margin=0.12):
+    """Automatické váhy dají bokům mikiny váhu předloktí (paže v klidu visí u těla) a lemu mikiny váhu stehna –
+    zvednutá paže nebo vykročení pak látku trhá. Vrchol smí mít váhu končetiny, jen když je ke končetině blízko
+    i po povrchu sítě (geodeticky), ne jen vzduchem: bok mikiny je k předloktí po látce daleko (přes rameno)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+    from scipy.spatial import cKDTree
+    names = [rig.g.j['nodes'][jj]['name'] for jj in rig.joints]
+    nj = len(names)
+    D = np.zeros((len(P), nj)); np.add.at(D, (np.repeat(np.arange(len(P)), 4), J.ravel()), W.ravel())
+    # svaření vrcholů se stejnou polohou (švy UV), aby geodetika prošla přes švy
+    key = np.round(P / 1e-5).astype(np.int64)
+    _, wid, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    inv = inv.ravel(); nw = len(wid)
+    E = np.concatenate([I[:, [0, 1]], I[:, [1, 2]], I[:, [2, 0]]])
+    a, b = inv[E[:, 0]], inv[E[:, 1]]
+    ok = a != b
+    a, b = a[ok], b[ok]
+    L = np.linalg.norm(P[wid[a]] - P[wid[b]], axis=1) + 1e-6
+    G = coo_matrix((L, (a, b)), shape=(nw, nw)).tocsr()
+    hip_y = rig.WP[rig.n('thigh_l')][1]
+    total = 0
+    for sd in 'lr':
+        arm = [k for k, nm in enumerate(names) if nm.endswith('_' + sd) and any(nm.startswith(p_) for p_ in
+               ('upperarm', 'lowerarm', 'hand', 'thumb', 'index', 'middle', 'ring', 'pinky'))]
+        fore = [k for k in arm if not names[k].startswith('upperarm')]
+        leg = [k for k, nm in enumerate(names) if nm.endswith('_' + sd) and any(nm.startswith(p_) for p_ in ('thigh', 'calf', 'foot', 'ball'))]
+        for cols, seedmask in ((arm, D[:, fore].sum(1) >= 0.6),
+                               (leg, (D[:, leg].sum(1) >= 0.9) & (P[:, 1] < hip_y - 0.15))):
+            seeds = np.unique(inv[np.where(seedmask)[0]])
+            if len(seeds) == 0: continue
+            cand = np.where(D[:, cols].sum(1) > 0.01)[0]
+            ge = dijkstra(G, directed=False, indices=seeds, min_only=True, limit=1.5)[inv[cand]]
+            eu, _ = cKDTree(P[wid[seeds]]).query(P[cand])
+            # plynulý přechod: od rozdílu margin váha končetiny mizí, do 2× margin úplně
+            f = np.clip((ge - eu - margin) / margin, 0.0, 1.0)
+            f[~np.isfinite(ge)] = 1.0
+            sel = f > 0
+            if not sel.any(): continue
+            vi = cand[sel]
+            D[np.ix_(vi, cols)] *= (1.0 - f[sel])[:, None]
+            total += len(vi)
+    s_ = D.sum(1, keepdims=True)
+    # vrchol, kterému nic nezbylo (nemělo by nastat), dostane páteř
+    empty = s_[:, 0] < 1e-6
+    if empty.any(): D[empty, names.index('spine_01')] = 1.0
+    top = np.argsort(-D, 1)[:, :4]
+    Wn = np.take_along_axis(D, top, 1); Wn /= Wn.sum(1, keepdims=True)
+    return top, Wn, total
+
+
+def smooth_torso_weights(rig, P, J, W, I=None, iters=40):
+    """Mikina / košile: automatické váhy trupu mají skokové pásy mezi kostmi páteře, paží a stehen – síť AI modelu
+    je jedna plocha (rukáv srostlý s bokem, lem se džínami), takže při kroucení trupu (sečení) a kroku se látka trhá.
+    1) Váha stehna nad kyčelním kloubem plynule mizí (lem mikiny jde s pánví, ne se stehnem).
+    2) Váhy trupu, nadloktí a stehen se vyhladí PO POVRCHU sítě (sousedé po hranách, švy UV svařené) – přes hranici
+       trup/paže/stehno, ale ne vzduchem mezi paží a bokem."""
+    from scipy.sparse import coo_matrix, diags
+    names = [rig.g.j['nodes'][jj]['name'] for jj in rig.joints]
+    nj = len(names)
+    D = np.zeros((len(P), nj)); np.add.at(D, (np.repeat(np.arange(len(P)), 4), J.ravel()), W.ravel())
+    def cols(pred): return [k for k, nm in enumerate(names) if pred(nm)]
+    torso = cols(lambda nm: nm in ('pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'clavicle_l', 'clavicle_r'))
+    allg = sorted(set(torso + cols(lambda nm: nm.startswith(('upperarm', 'thigh')))))
+    # 1) stehno nad kyčlí -> pánev
+    hip_y = rig.WP[rig.n('thigh_l')][1]; span = 0.10 * (hip_y / 1.10)
+    keep = np.clip(1.0 - (P[:, 1] - (hip_y - 0.03 * hip_y / 1.10)) / span, 0.0, 1.0)
+    pel = names.index('pelvis')
+    for k in cols(lambda nm: nm.startswith('thigh')):
+        moved = D[:, k] * (1.0 - keep); D[:, k] -= moved; D[:, pel] += moved
+    other = [k for k in range(nj) if k not in allg]
+    mask = D[:, other].sum(1) < 0.05
+    # 2) svaření a graf sítě
+    key = np.round(P / 1e-5).astype(np.int64)
+    _, wid, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    inv = inv.ravel(); nw = len(wid)
+    E = np.concatenate([I[:, [0, 1]], I[:, [1, 2]], I[:, [2, 0]]])
+    a, b = inv[E[:, 0]], inv[E[:, 1]]; ok = a != b; a, b = a[ok], b[ok]
+    A = coo_matrix((np.ones(len(a) * 2), (np.r_[a, b], np.r_[b, a])), shape=(nw, nw)).tocsr()
+    A.data[:] = 1.0
+    deg = np.asarray(A.sum(1)).ravel(); An = diags(1.0 / np.maximum(deg, 1)) @ A
+    Dw = D[wid][:, allg]
+    mw = np.zeros(nw, bool); np.logical_or.at(mw, inv, mask)
+    mw &= np.bincount(inv, weights=mask.astype(float), minlength=nw) == np.bincount(inv, minlength=nw)
+    for _ in range(iters):
+        Dn = 0.5 * Dw + 0.5 * (An @ Dw)
+        Dw[mw] = Dn[mw]
+    upd = mask & mw[inv]
+    D[np.ix_(np.where(upd)[0], allg)] = Dw[inv[upd]]
+    top = np.argsort(-D, 1)[:, :4]
+    Wn = np.take_along_axis(D, top, 1); Wn /= Wn.sum(1, keepdims=True)
+    return top, Wn, int(upd.sum())
+
+
 def rerig_fingers(g, rig, P, I, J, W, debug=None):
     """Automatický rig má kosti prstů zhruba 3x kratší než prsty sítě a celou ruku přivázanou jen ke kosti ruky,
     takže prsty nejdou ohnout. Prsty se najdou na síti (průmět hřbetu ruky: v každém řádku úseky siluety,
@@ -512,6 +609,10 @@ def rerig_fingers(g, rig, P, I, J, W, debug=None):
 # ------------------------------------------------------------------ pohyby
 X, Y, Z = np.array([1.0, 0, 0]), np.array([0, 1.0, 0]), np.array([0, 0, 1.0])
 FINGERS = ('index', 'middle', 'ring', 'pinky')
+
+
+def smooth01(x):
+    x = min(1.0, max(0.0, x)); return x * x * (3 - 2 * x)
 
 
 def bump(ph, c, w):
@@ -808,9 +909,168 @@ class Clips:
             bob = 0.05 * max(0.0, math.sin(4 * math.pi * (ph - 0.12)))
         return own, bob
 
+    # ---------------- chůze s chodidly na zemi (IK nohou)
+    # Stojná noha stojí pevně (v rámci postavy jede dozadu přesně rychlostí chůze → v enginu neklouže),
+    # došlap na patu, odval přes celé chodidlo, odraz ze špičky (prsty zůstávají na zemi), švih s ohnutým
+    # kolenem. Pánev: výška z dosahu nohou (pohupování ~3 cm), přenos váhy do strany, natočení s krokem.
+    STANCE = 0.62
+
+    def walk_setup(self, period):
+        rig = self.rig; n = rig.n; WP = rig.WP; ps = self.ps; H = self.height
+        u = H / 2.04                                     # model ~2.04 jednotek na 1,8 m
+        S = 0.60 * H * period                            # délka dvojkroku: hra jede 0,60 výšky postavy za sekundu
+        st = {'S': S, 'u': u, 'z0': 0.33 * S}
+        for sd in 'lr':
+            sg = 1 if sd == 'l' else -1
+            A0 = WP[n('foot_' + sd)].copy(); B0 = WP[n('ball_' + sd)].copy(); He = ps.heel[sd].copy()
+            st[sd] = {'A0': A0, 'B0': B0, 'He': He, 'x': sg * 0.075 * u, 'out': sg * 6.0,
+                      'L1': np.linalg.norm(WP[n('calf_' + sd)] - WP[n('thigh_' + sd)]),
+                      'L2': np.linalg.norm(WP[n('foot_' + sd)] - WP[n('calf_' + sd)])}
+        return st
+
+    def foot_at(self, st, sd, p):
+        """poloha kotníku a natočení chodidla (D chodidla, D prstů) pro fázi kroku p (0 = došlap patou)"""
+        c = st[sd]; S = st['S']; ST = self.STANCE
+        Rout = qaxis(Y, c['out'])
+        def place(z, pitch, pivot):
+            flat = lambda v: np.array([c['x'], c['A0'][1], z]) + qrot(Rout, v - c['A0'])
+            Q = qmul(qmul(Rout, qaxis(X, pitch)), qinv(Rout))
+            C = flat(pivot)
+            ank = C + qrot(Q, flat(c['A0']) - C)
+            return ank, qmul(Q, Rout)
+        def stance(p):
+            z = st['z0'] - S * p
+            if p < 0.1:
+                k = smooth01(p / 0.1); ank, Df = place(z, -14.0 * (1 - k), c['He']); return ank, Df, Df
+            if p < 0.40:
+                ank, Df = place(z, 0.0, c['A0']); return ank, Df, Df
+            k = smooth01((p - 0.40) / (ST - 0.40))
+            ank, Df = place(z, 34.0 * k, c['B0']); return ank, Df, Rout
+        if p < ST: return stance(p)
+        q = (p - ST) / (1 - ST)
+        a0, _, _ = stance(ST - 1e-6); a1, _, _ = stance(0.0)
+        m = smooth01(q)
+        ank = a0 + (a1 - a0) * m
+        ank[1] += 0.085 * st['u'] * math.sin(math.pi * min(1.0, q * 1.12)) ** 1.2
+        pitch = 34.0 + (-14.0 - 34.0) * smooth01(min(1.0, q * 1.1))
+        _, Df = place(0.0, pitch, c['A0'])
+        return ank, Df, Df
+
+    def gait_ik(self, ph, period, carry=False, hold=False, barrow=False):
+        """chůze: own (pánev, páteř, paže) + override nohou + posun pánve"""
+        key = round(period, 4)
+        if not hasattr(self, '_wst'): self._wst = {}
+        if key not in self._wst: self._wst[key] = self.walk_setup(period)
+        st = self._wst[key]; rig = self.rig; n = rig.n; ps = self.ps; u = st['u']
+        own, _ = self.gait(ph, carry=carry, hold=hold)
+        for sd in 'lr':
+            for b in ('thigh_', 'calf_', 'foot_', 'ball_'): own.pop(b + sd, None)
+        c2 = math.cos(2 * math.pi * ph)
+        own['pelvis'] = self.pelvis_rot(ph)
+        own['spine_01'] = qmul(qaxis(X, 6.0 if barrow else (2.0 if not carry else 4.0)), qaxis(Y, (1.0 if barrow else 3.0) * c2))
+        own['spine_02'] = qmul(qaxis(X, 3.0 if barrow else 0.0), qaxis(Y, (1.0 if barrow else 2.5) * c2))
+        own['spine_03'] = qmul(qaxis(X, 1.5), qaxis(Y, 1.5 * c2))
+        own['neck_01'] = qmul(qaxis(Y, -0.8 * c2), qaxis(X, -3.0))
+        feet = {sd: self.foot_at(st, sd, (ph + (0.0 if sd == 'l' else 0.5)) % 1.0) for sd in 'lr'}
+        side = 0.022 * u * math.cos(2 * math.pi * (ph - 0.31))      # přenos váhy nad stojnou nohu
+        H = self.pelvis_height(st, ph, own, feet, side)
+        pel = np.array([side, H, 0.0])
+        R, T, D, P = rig.pose(own, None, pel)
+        ov = {}
+        for sd in 'lr':
+            ank, Df, Db = feet[sd]
+            hip = P[n('thigh_' + sd)]; c = st[sd]
+            pole = hip + np.array([0.0, -0.5, 1.0]) * u + np.array([c['x'] * 0.6, 0, 0])
+            knee = ik2(hip, ank, c['L1'], c['L2'], pole)
+            r1 = rig.WP[n('calf_' + sd)] - rig.WP[n('thigh_' + sd)]; r2 = rig.WP[n('foot_' + sd)] - rig.WP[n('calf_' + sd)]
+            Dt = qbetween(r1, knee - hip)
+            Dc = qmul(qbetween(qrot(Dt, r2), ank - knee), Dt)
+            ov['thigh_' + sd] = Dt; ov['calf_' + sd] = Dc; ov['foot_' + sd] = Df; ov['ball_' + sd] = Db
+        return own, ov, pel
+
+    @staticmethod
+    def pelvis_rot(ph):
+        """pánev se natáčí s krokem (kyčel vykračující nohy dopředu) a na straně švihové nohy mírně klesá"""
+        return qmul(qaxis(Y, -4.0 * math.cos(2 * math.pi * ph)), qaxis(Z, 2.0 * math.sin(2 * math.pi * (ph - 0.06))))
+
+    def pelvis_height(self, st, ph, own, feet, side):
+        """výška pánve: co nejvýš, aby obě nohy dosáhly (s rezervou), s plynulým pohupováním"""
+        if not hasattr(self, '_ph_cache'): self._ph_cache = {}
+        key = (round(st['S'], 5), id(st))
+        if key not in self._ph_cache:
+            N = 64; rig = self.rig; n = rig.n; hmax = np.zeros(N)
+            for i in range(N):
+                f = i / N
+                ft = {sd: self.foot_at(st, sd, (f + (0.0 if sd == 'l' else 0.5)) % 1.0) for sd in 'lr'}
+                sd_ = 0.022 * st['u'] * math.cos(2 * math.pi * (f - 0.31))
+                o2 = dict(own); o2['pelvis'] = self.pelvis_rot(f)
+                _, _, _, P0 = rig.pose(o2, None, np.array([sd_, 0.0, 0.0]))
+                best = 1e9
+                for sd in 'lr':
+                    hip = P0[n('thigh_' + sd)]; a = ft[sd][0]; L = (st[sd]['L1'] + st[sd]['L2']) * 0.997
+                    dx, dz = a[0] - hip[0], a[2] - hip[2]
+                    best = min(best, a[1] - hip[1] + math.sqrt(max(0.0, L * L - dx * dx - dz * dz)))
+                hmax[i] = best
+            cap = hmax.min() + 0.055 * st["u"]
+            h = np.minimum(hmax, cap)
+            for _ in range(6): h = np.minimum((np.roll(h, 1) + 2 * h + np.roll(h, -1)) / 4, hmax)
+            self._ph_cache[key] = h
+        h = self._ph_cache[key]; N = len(h)
+        x = ph * N; i = int(math.floor(x)) % N; f = x - math.floor(x)
+        return h[i] * (1 - f) + h[(i + 1) % N] * f
+
     def walk(self, t, period, **kw):
-        own, _ = self.gait(t / period % 1.0, **kw)
-        return self.finish(own)
+        own, ov, pel = self.gait_ik(t / period % 1.0, period, **kw)
+        return self.rig.pose(own, ov, pel)
+
+    # ---------------- kolečko: obě ruce na rukojetích, pevně před tělem (kolečko jede s postavou)
+    def barrow_spec(self):
+        """cíle rukou (jednotky postavy, kořen): bok = rozteč rukojetí, dopředu 30 cm, výška tak, aby paže
+        v předklonu tlačení byly skoro natažené (jako u skutečného kolečka – nese se na natažených pažích)"""
+        if hasattr(self, '_bspec'): return self._bspec
+        rig = self.rig; n = rig.n
+        m2u = self.mesh_h / self.char_fit
+        side, fwd = BARROW_SIDE_M * m2u, BARROW_FWD_M * m2u
+        own, ov, pel = self.gait_ik(0.0, 1.08, barrow=True)
+        _, _, _, P = rig.pose(own, ov, pel)
+        ups = []
+        for s_, sg in (('l', 1), ('r', -1)):
+            sh = P[n('upperarm_' + s_)]
+            L = (self.l_ua[s_] + self.l_la[s_]) * 0.93 + np.linalg.norm(self.wrap[(s_, 'barrow')]['off'])
+            dx, dz = sg * side - sh[0], fwd - sh[2]
+            ups.append(sh[1] - math.sqrt(max(0.0, L * L - dx * dx - dz * dz)))
+        up = max(ups)
+        self._bspec = {'side': side, 'fwd': fwd, 'up': up,
+                       'frac': {'side': side / self.mesh_h, 'fwd': fwd / self.mesh_h, 'up': up / self.mesh_h}}
+        return self._bspec
+
+    def barrow_arms(self, own, ov, pel):
+        rig = self.rig; n = rig.n; sp = self.barrow_spec()
+        for s_ in 'lr': self.grip_fingers(own, s_, 'barrow')
+        _, _, _, P = rig.pose(own, ov, pel)
+        axis = np.array([0.0, -0.25, 1.0])       # rukojeť míří dopředu a mírně dolů
+        for s_, sg in (('l', 1), ('r', -1)):
+            tgt = np.array([sg * sp['side'], sp['up'], sp['fwd']])
+            sh = P[n('upperarm_' + s_)]
+            pole = sh + np.array([sg * 0.35, -0.25, -0.6]) * self.height * 0.5
+            ov = self.solve_arm(s_, P, ov, tgt, pole, grip_axis=axis, tool='barrow')
+        return rig.pose(own, ov, pel)
+
+    def barrow(self, t, period=None):
+        """period = None: stojí s kolečkem v rukou, jinak tlačí kolečko (chůze)"""
+        if period:
+            own, ov, pel = self.gait_ik(t / period % 1.0, period, barrow=True)
+            return self.barrow_arms(own, ov, pel)
+        own = self.base({}, t)
+        sway = math.sin(2 * math.pi * t / 8.0)
+        ps = self.ps
+        ps.legs(own, 'l', 4 + 1.0 * sway, 8, -4, abd=2.0)
+        ps.legs(own, 'r', 4 - 1.0 * sway, 8, -4, abd=2.0)
+        own['spine_01'] = qaxis(X, 6.0); own['spine_02'] = qaxis(X, 3.0); own['neck_01'] = qaxis(X, -6.0)
+        R, T, D, P = self.rig.pose(own, None, np.zeros(3))
+        dy = self.ps.ground(D, P)
+        pel = np.array([0.0, dy, 0.0])
+        return self.barrow_arms(own, {}, pel)
 
     def run(self, t, period):
         own, bob = self.gait(t / period % 1.0, run=True)
@@ -912,9 +1172,9 @@ class Clips:
         return self.finish(own)
 
     def hold_walk(self, t, period, tool):
-        own, _ = self.gait(t / period % 1.0, hold=True)
+        own, ov, pel = self.gait_ik(t / period % 1.0, period, hold=True)
         self.hold_pose(own, tool)
-        return self.finish(own)
+        return self.rig.pose(own, ov, pel)
 
     def frame_tool(self, up_dir, side_dir, tool):
         """natočení nástroje: model +Y (nebo -Y u vidlí) = up_dir, model -X = side_dir"""
@@ -1120,6 +1380,12 @@ def shorten_snath():
     print('kosiště upraveno')
 
 
+def height_mesh(rig):
+    """výška modelu (nejvyšší vrchol) – to je výška, na kterou hra model zmenší (spawn fit)"""
+    g = rig.g; prim = g.j['meshes'][0]['primitives'][0]
+    return float(g.acc(prim['attributes']['POSITION'])[:, 1].max())
+
+
 def make_grips(rig, char_fit):
     """úchopy pro nástroje: q (natočení vůči handslot.r), p (posun, jednotky postavy), k (měřítko modelu nástroje)"""
     height = rig.WP[rig.n('head')][1] / 0.9
@@ -1128,6 +1394,10 @@ def make_grips(rig, char_fit):
                  'hold': {'q': np.array([0, 0, 0, 1.0]), 'p': np.zeros(3)},
                  'work': {'q': np.array([0, 0, 0, 1.0]), 'p': np.zeros(3)}} for t, c in TOOLCFG.items()}
     clips = Clips(rig, grips)
+    clips.char_fit = char_fit
+    clips.mesh_h = height_mesh(rig)
+    for s_ in 'lr':
+        clips.wrap[(s_, 'barrow')] = clips.solve_wrap(s_, BARROW_R_M * clips.mesh_h / char_fit)
     n = rig.n
     # --- nesení: IK pravé paže k bodu vedle nohy, ruka pokračuje předloktím
     own = clips.base({}, 0.0, breath=False)
@@ -1177,6 +1447,8 @@ CLIPS = [  # jméno, délka, fps, funkce
     ('Farm_HoldWalk', 1.08, 30, lambda c, t: c.hold_walk(t, 1.08, 'scythe')),
     ('Farm_Mow', 1.6, 30, lambda c, t: c.mow(t, 1.6)),
     ('Farm_Fork', 1.5, 30, lambda c, t: c.fork(t, 1.5)),
+    ('Farm_Barrow', 8.0, 15, lambda c, t: c.barrow(t)),
+    ('Farm_BarrowWalk', 1.08, 30, lambda c, t: c.barrow(t, 1.08)),
 ]
 FIT = {'man': 1.8, 'woman': 1.68}
 
@@ -1212,6 +1484,14 @@ def process(name, preview=None):
         extras['lef_fingers'] = FINGER_VERSION
         print(name, 'prsty:', nm)
         rig = Rig(g)
+    if extras.get('lef_torso') != TORSO_VERSION:
+        J = g.acc(prim['attributes']['JOINTS_0']).astype(int); W = g.acc(prim['attributes']['WEIGHTS_0']).astype(float)
+        J, W, ns = strip_false_limb_weights(rig, P, I, J, W)
+        print(name, 'falešné váhy končetin odebrány:', ns, 'vrcholů')
+        J2, W2, nm = smooth_torso_weights(rig, P, J, W, I)
+        g.write_acc(prim['attributes']['JOINTS_0'], J2); g.write_acc(prim['attributes']['WEIGHTS_0'], W2)
+        extras['lef_torso'] = TORSO_VERSION
+        print(name, 'trup vyhlazen:', nm, 'vrcholů')
     fit = FIT['woman' if name.startswith('woman') else 'man']
     grips, clips = make_grips(rig, fit)
     j['animations'] = [a for a in j['animations'] if not a['name'].startswith('Farm_')]
@@ -1237,6 +1517,7 @@ def process(name, preview=None):
             x, y, z = euler_zyx(gr[mode]['q'])
             out[tool][mode] = {'rot': [round(x, 2), round(y, 2), round(z, 2)], 'pos': [round(float(v), 4) for v in gr[mode]['p']]}
     extras['lef_grip'] = out
+    extras['lef_barrow'] = {k: round(float(v), 4) for k, v in clips.barrow_spec()['frac'].items()}
     g.save(path)
     print(name, 'animace', [c[0] for c in CLIPS], 'úchop', out)
     if preview: render_preview(name, preview)
@@ -1321,18 +1602,44 @@ def render_preview(name, outdir):
         V = qrot(np.broadcast_to(WR[hs], (len(Pm), 4)), qrot(np.broadcast_to(q, (len(Pm), 4)), Pm * grip[tname]['k']) + np.array(tg['pos'])) + WP[hs]
         return (V, Ii, uv, tx)
 
+    # kolečko: stejný výpočet jako lef/farm.lua (rukojeti v rukou podle lef_barrow, kolo na rovné zemi y = 0)
+    bspec = j['asset']['extras'].get('lef_barrow')
+    def barrow_mesh():
+        bg = GLB(os.path.join(TOOLS, 'wheelbarrow.glb')); bp = bg.j['meshes'][0]['primitives'][0]
+        Pm = bg.acc(bp['attributes']['POSITION']).astype(float); sc = 0.72 / (Pm[:, 1].max() - Pm[:, 1].min())
+        bb = bg.j['bufferViews'][bg.j['images'][bg.j['textures'][bg.j['materials'][bp.get('material', 0)]['pbrMetallicRoughness']['baseColorTexture']['index']]['source']]['bufferView']]
+        bt = np.asarray(Image.open(io.BytesIO(bytes(bg.bin[bb.get('byteOffset', 0):bb.get('byteOffset', 0) + bb['byteLength']]))).convert('RGB').resize((256, 256)))
+        fit = FIT['woman' if name.startswith('woman') else 'man']; Hm = height_mesh(rig); m2u = Hm / fit
+        wheel, gripm = np.array([0.548, -0.3626]), np.array([-0.652, 0.293])
+        gv = gripm - wheel; glen = np.linalg.norm(gv); gang = math.atan2(gv[1], gv[0])
+        fwd, up = bspec['fwd'] * fit, bspec['up'] * fit
+        dh = min(glen - 0.01, up); L = math.sqrt(glen ** 2 - dh ** 2)
+        th = math.atan2(dh, -L) - gang
+        c, s_ = math.cos(th), math.sin(th)
+        w = np.array([wheel[0] * c - wheel[1] * s_, wheel[0] * s_ + wheel[1] * c])
+        ox, oy = fwd + L - w[0], -w[1]
+        M = Pm * sc
+        X = M[:, 0] * c - M[:, 1] * s_; Y_ = M[:, 0] * s_ + M[:, 1] * c
+        # model +X -> postava +Z (dopředu), model +Z -> postava -X
+        V = np.stack([-M[:, 2], Y_ + oy, X + ox], 1) * m2u
+        return (V, bg.acc(bp['indices']).reshape(-1, 3).astype(int), bg.acc(bp['attributes']['TEXCOORD_0']).astype(float), bt)
+    bmesh = barrow_mesh() if bspec else None
+
     shots = [('Farm_Idle', [0.0], None, (0, 90)), ('Farm_Walk', [0, 0.18, 0.36, 0.54, 0.72, 0.9], None, (90,)), ('Farm_Walk', [0, 0.27, 0.54, 0.81], None, (0,)),
              ('Farm_Run', [0, 0.12, 0.24, 0.36, 0.48, 0.6], None, (90,)), ('Farm_Carry', [0.0, 0.3], None, (90,)),
              ('Farm_Hold', [0.0], 'scythe', (0, 90, 35)), ('Farm_HoldWalk', [0.0, 0.27, 0.54], 'scythe', (60,)),
              ('Farm_Mow', [0, 0.25, 0.5, 0.75, 1.0, 1.25], 'scythe', (20,)), ('Farm_Mow', [0, 0.5, 1.0], 'scythe', (100,)),
              ('Farm_Fork', [0, 0.35, 0.75, 1.0], 'pitchfork', (60,))]
+    if bmesh is not None:
+        shots += [('Farm_Barrow', [0.0], 'barrow', (90, 40, -40)), ('Farm_BarrowWalk', [0, 0.27, 0.54, 0.81], 'barrow', (90,))]
     rows = []
     for an, times, tool, yaws in shots:
         ims = []
         for t in times:
             T, R = sample(an, t); V, WP, WR = skin(T, R)
             polys = [(V, I, UV, tex)]
-            if tool: polys.append(tool_mesh(tool, 'work' if an in ('Farm_Mow', 'Farm_Fork') else 'hold', WP, WR))
+            if tool == 'barrow': polys.append(bmesh)
+            elif tool: polys.append(tool_mesh(tool, 'work' if an in ('Farm_Mow', 'Farm_Fork') else 'hold', WP, WR))
             for y in yaws: ims.append(draw(polys, y))
         row = Image.new('RGB', (420 * len(ims), 640))
         for i, im in enumerate(ims): row.paste(im, (420 * i, 0))
@@ -1341,10 +1648,11 @@ def render_preview(name, outdir):
     ims = []
     for an, t, tool, bone, yaws in (('Farm_Hold', 0.0, 'scythe', 'hand_r', (-90, -30, 30)), ('Farm_Mow', 0.0, 'scythe', 'hand_r', (0, 60)),
                                     ('Farm_Mow', 0.0, 'scythe', 'hand_l', (0, 60, 120)), ('Farm_Mow', 0.8, 'scythe', 'hand_l', (0, 60)),
-                                    ('Farm_Fork', 0.4, 'pitchfork', 'hand_l', (0, 60))):
+                                    ('Farm_Fork', 0.4, 'pitchfork', 'hand_l', (0, 60))) + ((('Farm_Barrow', 0.0, 'barrow', 'hand_r', (60, 140)),) if bmesh is not None else ()):
         T, R = sample(an, t); V, WP, WR = skin(T, R)
         polys = [(V, I, UV, tex)]
-        if tool: polys.append(tool_mesh(tool, 'work' if an in ('Farm_Mow', 'Farm_Fork') else 'hold', WP, WR))
+        if tool == 'barrow': polys.append(bmesh)
+        elif tool: polys.append(tool_mesh(tool, 'work' if an in ('Farm_Mow', 'Farm_Fork') else 'hold', WP, WR))
         for y in yaws: ims.append(draw(polys, y, size=(360, 360), scale=1800, focus=WP[rig.n(bone)]))
     row = Image.new('RGB', (360 * 6, 360 * ((len(ims) + 5) // 6)))
     for i, im in enumerate(ims): row.paste(im, (360 * (i % 6), 360 * (i // 6)))
@@ -1367,6 +1675,13 @@ def write_grips_lua():
             f = lambda v: ', '.join('%.4f' % x for x in v)
             lines.append('        %s = { scale = %.4f, hold = { pos = { %s }, rot = { %s } }, work = { pos = { %s }, rot = { %s } } },'
                          % (tool, t['k'], f(t['hold']['pos']), f(t['hold']['rot']), f(t['work']['pos']), f(t['work']['rot'])))
+        b = g.j['asset']['extras'].get('lef_barrow')
+        if b:
+            # hra (spawn s fit) dá do počátku entity spodek a STŘED obrysu modelu -> přepočet vzdálenosti dopředu
+            allp = np.concatenate([g.acc(pr['attributes']['POSITION']).astype(float) for me in g.j['meshes'] for pr in me['primitives']])
+            hgt = allp[:, 1].max() - allp[:, 1].min(); cz = (allp[:, 2].max() + allp[:, 2].min()) * 0.5
+            lines.append('        barrow = { side = %.4f, fwd = %.4f, up = %.4f },   -- úchop kolečka (zlomky výšky postavy, souřadnice hry)'
+                         % (b['side'], b['fwd'] - cz / hgt, b['up']))
         lines.append('    },')
     lines.append('}')
     out = os.path.join(HERE, '..', 'Assets', 'Scripts', 'lef', 'grips.lua')

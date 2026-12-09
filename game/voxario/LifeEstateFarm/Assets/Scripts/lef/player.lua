@@ -98,6 +98,7 @@ function M.Update(dt, opts)
     if M.inputEnabled and input.key("Shift") and ml > 0 and not opts.heavy then spd = M.sprintSpeed
     elseif (M.inputEnabled and input.key("Ctrl")) or opts.walk then spd = M.walkSpeed end
     if opts.heavy then spd = min(spd, 2.4) end
+    if opts.barrow then spd = min(spd, 1.7) end            -- s kolečkem jen chůze (klip Farm_BarrowWalk)
     spd = spd * M.slow * (opts.speedScale or 1)
     -- přilnavost: mokrá tráva a bláto = pomalejší rozjezd i brzdění (klouže)
     local grip = opts.grip or 14
@@ -131,19 +132,24 @@ function M.Update(dt, opts)
     entity.set_rotation(M.view, 0, M.facing, 0)
     if M.actionT and game.time() < M.actionT then return end
     M.actionT = nil
-    M.Locomotion(M.view, M.speed, opts.carry, M.hold)
+    M.Locomotion(M.view, M.speed, opts.carry, M.hold, opts.barrow)
 end
 
 -- chůze/běh/stání podle rychlosti; klipy Farm_* jsou spočítané z kostry (tools/lef_people_anim.py)
 -- a rychlost přehrávání odpovídá délce kroku, takže nohy neklouzou
 M.NATURAL_WALK, M.NATURAL_RUN = 0.60, 1.63   -- m/s na metr výšky postavy
-function M.LocoClip(speed, carry, hold)
+function M.LocoClip(speed, carry, hold, barrow)
+    if barrow then
+        -- obě ruce na rukojetích kolečka (lef/farm.lua staví kolečko do rukou podle lef/grips.lua barrow)
+        if speed > 0.3 then return "Farm_BarrowWalk", M.NATURAL_WALK end
+        return "Farm_Barrow", nil
+    end
     if speed > 2.2 then return "Farm_Run", M.NATURAL_RUN end
     if speed > 0.3 then return carry and "Farm_Carry" or (hold and "Farm_HoldWalk" or "Farm_Walk"), M.NATURAL_WALK end
     return hold and "Farm_Hold" or "Farm_Idle", nil
 end
-function M.Locomotion(view, speed, carry, hold)
-    local clip, nat = M.LocoClip(speed, carry, hold)
+function M.Locomotion(view, speed, carry, hold, barrow)
+    local clip, nat = M.LocoClip(speed, carry, hold, barrow)
     local _, h = M.ModelFor(M.appearance or {})
     if view == M.view then M.Play(clip) end
     if nat then anim.speed(view, max(0.5, min(2.3, speed / (nat * h)))) else anim.speed(view, 1) end

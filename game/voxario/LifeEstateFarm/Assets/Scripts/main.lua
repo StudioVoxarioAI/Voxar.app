@@ -189,6 +189,7 @@ local function updateHeld()
     local id = inventory.Selected()
     local d = id and items.Defs[id]
     local want = d and d.model or nil
+    if farm.barrow and farm.barrow.held then want = nil end   -- obě ruce na kolečku: nástroj zůstane v inventáři
     player.hold = G.GRIP_TOOLS[id] and want ~= nil or false
     if want == G.heldModel then return end
     if G.held then entity.destroy(G.held); G.held = nil end
@@ -686,7 +687,9 @@ local function Selftest()
             farm.SpawnSwath(mx + 3, mz, 0, 5, 0.5, 0)
             player.Teleport(mx, mz - 3, 0)
             assert(coop.Host(), "hostování selhalo")
-            game.log("SELFTEST coop: hostuji, adresy " .. table.concat(lan.addresses() or {}, ", "))
+            local back = coop.DecodeCode(coop.code)
+            game.log("SELFTEST coop: hostuji, adresy " .. table.concat(lan.addresses() or {}, ", ") .. ", kód " .. tostring(coop.code) ..
+                " -> " .. tostring(back) .. (back == coop.myAddress and " (sedí)" or " (NESEDÍ)"))
             local joined = wait(function() for _ in pairs(coop.players) do return true end return false end, 900)
             game.log("SELFTEST coop host: připojen hráč = " .. tostring(joined))
             if not joined then game.quit(); return end
@@ -720,8 +723,18 @@ local function Selftest()
         settings.set("lef.coop.coopc", nil)
         local char = { id = "coopc", name = "Eva Dvořáková", gender = "f", outfit = "casual", height = 1.0, city = "brno" }
         local ok = false
+        -- kód hry: z nalezené hry v místní síti (jako hráč, který kód opíše); když vyhledání v CI nejde, přímo přes IP
+        local code
+        for _ = 1, 40 do
+            lan.discover(coop.port, "life-estate-farm")
+            timer.sleep(0.5)
+            for _, s in ipairs(lan.servers() or {}) do code = code or coop.CodeFromName(s.name) end
+            if code then break end
+        end
+        local ip = code and coop.DecodeCode(code)
+        game.log("SELFTEST coop klient: kód hry " .. tostring(code) .. " -> " .. tostring(ip))
         for _ = 1, 400 do
-            if coop.Join("127.0.0.1", char) then
+            if coop.Join(code or "127.0.0.1", char) then
                 ok = wait(function() return coop.role ~= "joining" end, 240) and coop.IsClient()
                 if ok then break end
             end
@@ -1045,6 +1058,65 @@ local function Selftest()
         game.quit()
         return
     end
+    -- kolečko zblízka (VOXARIO_SELFTEST_ONLY=barrow nebo součást people)
+    local function barrowShots(px, pz)
+    -- kolečko: v klidu stojí kolem i nohama na zemi; v rukou za rukojeti (obě ruce), kolo na zemi
+    local b = farm.barrow
+    if b then
+        local bxr, bzr = px - 4, pz + 4
+        b.x, b.z, b.yaw, b.held, b.groundY = bxr, bzr, 0, false, nil
+        timer.sleep(0.6)
+        local gy = world.Ground(bxr, bzr)
+        local wx, wy, wz = farm.BarrowPoint(farm.BarrowModel.wheel[1], farm.BarrowModel.wheel[2], 0)
+        local lx, ly, lz = farm.BarrowPoint(farm.BarrowModel.legs[1], farm.BarrowModel.legs[2], 0.2)
+        local offW, offL = wy - world.Ground(wx, wz), ly - world.Ground(lx, lz)
+        game.log(string.format("SELFTEST kolečko stojí: %s (kolo %.3f nad zemí, noha %.3f nad zemí, náklon %.1f°)",
+            tostring(math.abs(offW) < 0.04 and math.abs(offL) < 0.06), offW, offL, b.pitch or 0))
+        lookFrom(bxr + 0.1, gy + 0.45, bzr - 2.3, bxr, gy + 0.25, bzr)
+        timer.sleep(0.4); shot("210-kolecko-stoji")
+        if player.view then entity.set_visible(player.view, true) end
+        player.Teleport(bxr - 1.5, bzr, 90)
+        b.held = true
+        timer.sleep(1.2)
+        local x, y, z = player.Pos()
+        local vy = player.viewY or (y - 1)
+        lookFrom(x + 0.9, vy + 1.1, z - 3.4, x + 0.9, vy + 0.7, z)
+        timer.sleep(0.4); shot("211-kolecko-v-rukou-bok")
+        lookFrom(x - 1.6, vy + 1.6, z - 1.8, x + 0.9, vy + 0.6, z)
+        timer.sleep(0.4); shot("212-kolecko-v-rukou-zezadu")
+        local worst = 0
+        for _, side in ipairs({ { "hand_l", 1 }, { "hand_r", -1 } }) do
+            local h = entity.bone_position(player.view, side[1])
+            -- rukojeť: model z = -strana (levá ruka postavy je u rukojeti z < 0 při pohledu ve směru jízdy)
+            local gx, gy2, gz = farm.BarrowPoint(farm.BarrowModel.grip[1], farm.BarrowModel.grip[2], -side[2] * 0.261)
+            if h then
+                worst = math.max(worst, math.sqrt((h.x - gx) ^ 2 + (h.y - gy2) ^ 2 + (h.z - gz) ^ 2))
+                game.log(string.format("SELFTEST kolečko %s: zápěstí %.2f %.2f %.2f, rukojeť %.2f %.2f %.2f (hráč %.2f %.2f %.2f, směr %.0f, klip %s)",
+                    side[1], h.x, h.y, h.z, gx, gy2, gz, x, vy, z, player.facing, tostring(player.anim)))
+            end
+        end
+        wx, wy, wz = farm.BarrowPoint(farm.BarrowModel.wheel[1], farm.BarrowModel.wheel[2], 0)
+        local offH = wy - world.Ground(wx, wz)
+        game.log(string.format("SELFTEST kolečko v rukou: %s (zápěstí–rukojeť max %.2f m, kolo %.3f nad zemí, náklon %.1f°)",
+            tostring(worst < 0.15 and math.abs(offH) < 0.05), worst, offH, b.pitch or 0))
+        b.held = false
+        if player.view then entity.set_visible(player.view, false) end
+    end
+    end
+    if only == "barrow" then
+        settings.set("lef.save.selftest", nil)
+        G.StartGame({ id = "selftest", name = "Jan Novák", gender = "m", outfit = "casual", height = 1.0, city = "praha" })
+        G.noLook, G.freeCam, G.noHud = true, true, true
+        _G.world.environment({ time_of_day = 10.5 })
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(1.5)
+        local px, _, pz = player.Pos()
+        barrowShots(px, pz)
+        settings.set("lef.save.selftest", nil)
+        game.log("SELFTEST hotovo")
+        game.quit()
+        return
+    end
     -- postavy zblízka: muž a žena (pracovní i volné oblečení), klid, chůze po fázích, kosa v ruce a sekání (VOXARIO_SELFTEST_ONLY=people)
     if only == "people" then
         settings.set("lef.save.selftest", nil)
@@ -1142,6 +1214,8 @@ local function Selftest()
             handShots(i, "hand_r", string.format("207-seceni-prava-%d", i))
             handShots(i, "hand_l", string.format("207-seceni-leva-%d", i))
         end
+        for j = 1, 4 do entity.set_visible(ids[j], false); if held[j] then entity.set_visible(held[j], false) end end
+        barrowShots(px, pz)
         -- pořadí dialogů po založení postavy: nejdřív průvodce, dopis až po jeho zavření
         guide.welcome = true; story.popup, story.queue = "notar", { "deda" }
         timer.sleep(0.5); shot("208-pruvodce-prvni")
@@ -2689,7 +2763,7 @@ function on_update(dt)
     if vehicles.driving then
         if not G.freeCam then vehicles.UpdateCamera(dt, free and not G.noLook) end
     else
-        player.Update(dt, { heavy = farm.barrow and farm.barrow.held, walk = G.working, grip = grip, carry = farm.CarryKg() > 8,
+        player.Update(dt, { heavy = farm.barrow and farm.barrow.held, barrow = farm.barrow and farm.barrow.held, walk = G.working, grip = grip, carry = farm.CarryKg() > 8,
                             faceCamera = G.working })
         if not G.freeCam then player.UpdateCamera(dt, free and not G.noLook) end
     end
