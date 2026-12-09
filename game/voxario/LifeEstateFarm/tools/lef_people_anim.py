@@ -928,7 +928,7 @@ class Clips:
         if np.linalg.norm(d) > reach: grip = sh + d / np.linalg.norm(d) * reach
         h = grip[1]
         reach = (BLADE_END - cfg['work_grip'][1]) * k
-        tip_h = 0.04 * H / 1.8
+        tip_h = 0.012 * H / 1.8                   # ostří ~1 cm nad zemí
         e = math.asin(max(-0.95, min(0.95, (h - tip_h) / reach))) + math.radians(de)
         az = yaw - math.radians(40) + math.radians(dyaw)
         down = np.array([math.sin(az) * math.cos(e), -math.sin(e), math.cos(az) * math.cos(e)])
@@ -941,26 +941,29 @@ class Clips:
         s = self.mow_state(t / period % 1.0)
         own = self.mow_body(s, tool)
         R, T, D, P = self.finish(own)
-        # levá ruka musí dosáhnout na horní rukojeť: kosa se případně pootočí kolem pravé ruky
-        k = self.grips[tool]['k']; off_l = self.wrap[('l', tool)]['off']
+        # natočení kosy kolem pravé ruky tak, aby levá ruka dosáhla na horní rukojeť, ta zůstala před
+        # trupem (ne v košili) a ostří šlo těsně nad zemí
+        k = self.grips[tool]['k']; off_l = self.wrap[('l', tool)]['off']; cfg = TOOLCFG[tool]
         pole_l = P[n('upperarm_l')] + np.array([0.6, -0.3, 0.2])
-        def left_err(gr, R_):
-            top = gr + qrot(R_, (TOOLCFG[tool]['work_left'] - TOOLCFG[tool]['work_grip']) * k)
-            ov = self.solve_arm('l', P, {}, top, pole_l, grip_axis=qrot(R_, TOOLCFG[tool]['left_axis']), tool=tool)
+        sp = n('spine_02'); fwd_b = qrot(D[sp], np.array([0, 0, 1.0])); clear = 0.32 * self.height / 2.04
+        def end_h(gr, R_): return (gr + qrot(R_, (np.array([cfg['work_grip'][0], BLADE_END, 0]) - cfg['work_grip']) * k))[1]
+        grip0, Rt0 = self.mow_tool(P, s, tool); h0 = end_h(grip0, Rt0)
+        def cost_of(gr, R_, dy, de):
+            top = gr + qrot(R_, (cfg['work_left'] - cfg['work_grip']) * k)
+            front = (top - P[sp]) @ fwd_b
+            c = max(0.0, clear - front) * 100 + abs(end_h(gr, R_) - h0) * 60 + abs(dy) * 0.01 + abs(de) * 0.015
+            if c > 50: return c
+            ov = self.solve_arm('l', P, {}, top, pole_l, grip_axis=qrot(R_, cfg['left_axis']), tool=tool)
             R2, T2, D2, P2 = self.finish(own, ov)
             h = n('hand_l')
-            # horní rukojeť musí zůstat před trupem (ne v břiše)
-            front = (top - P[n('spine_02')])[2] - 0.22 * self.height / 2.04
-            return np.linalg.norm(P2[h] + qrot(D2[h], off_l) - top) + max(0.0, -front)
-        grip, Rt = self.mow_tool(P, s, tool)
-        if left_err(grip, Rt) > 0.01:
-            best = None
-            for dy in range(-40, 41, 8):
-                for de in range(-24, 13, 4):
-                    g2, R2 = self.mow_tool(P, s, tool, dy, de)
-                    cost = left_err(g2, R2) * 100 + abs(dy) * 0.01 + abs(de) * 0.015
-                    if best is None or cost < best[0]: best = (cost, g2, R2)
-            grip, Rt = best[1], best[2]
+            return c + np.linalg.norm(P2[h] + qrot(D2[h], off_l) - top) * 100
+        best = None
+        for dy in range(-40, 41, 8):
+            for de in range(-24, 13, 4):
+                g2, R2 = self.mow_tool(P, s, tool, dy, de)
+                c = cost_of(g2, R2, dy, de)
+                if best is None or c < best[0]: best = (c, g2, R2)
+        grip, Rt = best[1], best[2]
         slot, Rs = self.slot_for(grip, Rt, tool, 'work')
         ov = {}
         self.solve_arm('r', P, ov, slot, P[n('upperarm_r')] + np.array([-0.5, -0.3, -0.2]), self.hand_for_tool(Rt, tool, 'work'))
