@@ -158,7 +158,7 @@ def station():
     b.box(COUNTER, 2.0, fy, -1.2, 2.3, fy + 1.1, 3.6)
     b.box(GLASS, 2.1, fy + 1.1, -1.2, 2.2, fy + 2.4, 3.6)
     b.box(WALL_IN, 2.0, fy, -4.15, 2.3, fy + H1, -1.2)
-    b.box(dict(name="timetable", color=(0.95, 0.95, 0.92), roughness=0.6), -2.0, fy + 1.3, 4.14, -0.6, fy + 2.3, 4.16)
+    b.box(dict(name="timetable", color=(0.95, 0.95, 0.92), roughness=0.6), -3.6, fy + 1.3, 4.13, -2.2, fy + 2.3, 4.15)
     ceiling_lamp(b, -5.0, 0.0, fy + H1)
     ceiling_lamp(b, 5.0, 0.0, fy + H1)
     # nástupiště (80 m, výška 0,55 m) a zastřešení 30 m

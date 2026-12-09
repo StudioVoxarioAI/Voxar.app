@@ -1124,14 +1124,16 @@ local function Selftest()
             if m and not seen[m] then seen[m] = true; DOORS[#DOORS + 1] = { def.id, -3.0, 6.0, 3.8 } end
         end
         local okAll, n = true, 0
+        local only_ids = game.env("VOXARIO_SELFTEST_IDS")      -- ladění: jen vybrané stavby (čárkou)
         for i, d in ipairs(DOORS) do
             local b = world.buildings[d[1]]
+            if only_ids and not ("," .. only_ids .. ","):find("," .. d[1] .. ",", 1, true) then b = nil end
             if b then
                 n = n + 1
                 local ox, oz = world.ToWorld(d[1], d[2], d[3] + 3.0)
                 local ix, iz = world.ToWorld(d[1], d[2], d[4])
                 local fy = world.Ground(ix, iz, world.Height(ix, iz) + 1.4)   -- podlaha (paprsek pod stropem)
-                player.Teleport(ox, oz, (b.yaw + 180) % 360)
+                player.Teleport(ox, oz, (b.yaw + 180) % 360, fy + 2.0)
                 timer.wait_until(function() return _G.world.loading() == 0 end)
                 timer.sleep(0.6)
                 -- zvenku: vchod z 8 m, mírně z boku
@@ -1150,6 +1152,9 @@ local function Selftest()
                 player.autoMove = nil
                 timer.sleep(0.3)
                 local px, py, pz = player.Pos()
+                local lx = (px - b.x) * math.cos(math.rad(b.yaw)) - (pz - b.z) * math.sin(math.rad(b.yaw))
+                local lz = (px - b.x) * math.sin(math.rad(b.yaw)) + (pz - b.z) * math.cos(math.rad(b.yaw))
+                game.log(string.format("SELFTEST dům %s: postava stojí v (%.2f, %.2f) stavby, výška %.2f nad podlahou", d[1], lx, lz, py - fy))
                 local dist = math.sqrt((px - ix) ^ 2 + (pz - iz) ^ 2)
                 local ok = dist < 0.8
                 okAll = okAll and ok

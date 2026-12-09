@@ -83,7 +83,8 @@ def townhouse(name, plaster, roof, sign_color, interior="shop"):
     for c, w, bot, tp in back:
         window(b, "x", z0 + t / 2, c, w, bot, tp, t)
     # kamenný sokl, kordonová římsa nad přízemím a korunní římsa
-    b.box(STONE, x0 - 0.06, fy, z1 - 0.02, x1 + 0.06, fy + 0.45, z1 + 0.06)
+    b.box(STONE, x0 - 0.06, fy, z1 - 0.02, -3.6, fy + 0.45, z1 + 0.06)      # sokl s přerušením u dveří
+    b.box(STONE, -2.4, fy, z1 - 0.02, x1 + 0.06, fy + 0.45, z1 + 0.06)
     b.box(STONE, x0 - 0.06, H0 + 0.05, z1 - 0.02, x1 + 0.06, H0 + 0.3, z1 + 0.14)
     b.box(STONE, x0 - 0.1, eave - 0.3, z0 - 0.14, x1 + 0.1, eave, z1 + 0.14)
     # šambrány oken v patrech

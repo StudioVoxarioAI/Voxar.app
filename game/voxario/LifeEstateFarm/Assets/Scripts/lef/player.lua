@@ -45,8 +45,8 @@ function M.Destroy()
     M.view, M.body = nil, nil
 end
 
-function M.Teleport(x, z, yaw)
-    local y = world.Ground(x, z)
+function M.Teleport(x, z, yaw, fromY)          -- fromY: paprsek z této výšky (pod střechou/přístřeškem)
+    local y = world.Ground(x, z, fromY)
     entity.set_position(M.body, x, y + 1.0, z)
     entity.set_velocity(M.body, 0, 0, 0)
     M.vx, M.vz = 0, 0
