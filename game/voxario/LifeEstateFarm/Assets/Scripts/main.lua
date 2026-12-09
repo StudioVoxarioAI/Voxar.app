@@ -1117,6 +1117,16 @@ local function Selftest()
             lookFrom(x + 3.2, cy + 1.2, bz, x, cy + 0.9, bz)
             timer.sleep(0.6); shot(string.format("206-kosa-z-boku-%d", i))
         end
+        -- detail ruky na násadě (kamera těsně u kosti ruky, ze tří stran)
+        local function handShots(i, bone, tag)
+            local h = entity.bone_position(ids[i], bone)
+            if not h then return end
+            for a, v in ipairs({ { 0.45, 0.10, 0.0 }, { 0.0, 0.15, -0.45 }, { -0.30, 0.10, -0.35 }, { 0.35, 0.40, 0.50 } }) do
+                lookFrom(h.x + v[1], h.y + v[2], h.z + v[3], h.x, h.y - 0.03, h.z)
+                timer.sleep(0.3); shot(string.format("%s-%d", tag, a))
+            end
+        end
+        for _, i in ipairs({ 1, 2, 3, 4 }) do solo(i); handShots(i, "hand_r", string.format("205-ruka-drzi-%d", i)) end
         local mow = "Farm_Mow"
         for i = 1, 4 do G.HoldTool(held[i], ids[i], "scythe", "work", models[i]); anim.play(ids[i], mow, 0, true); anim.speed(ids[i], 0) end
         local sl = anim.length(ids[1], mow) or 1.0
@@ -1125,6 +1135,12 @@ local function Selftest()
             anim.seek(ids[1], sl * k / 4)
             lookFrom(px_(1) + 2.4, cy + 1.7, bz - 2.4, px_(1), cy + 0.8, bz)
             timer.sleep(0.4); shot(string.format("207-seceni-%d", k))
+        end
+        for _, i in ipairs({ 1, 3 }) do
+            solo(i); anim.seek(ids[i], 0)
+            timer.sleep(0.2)
+            handShots(i, "hand_r", string.format("207-seceni-prava-%d", i))
+            handShots(i, "hand_l", string.format("207-seceni-leva-%d", i))
         end
         -- pořadí dialogů po založení postavy: nejdřív průvodce, dopis až po jeho zavření
         guide.welcome = true; story.popup, story.queue = "notar", { "deda" }
