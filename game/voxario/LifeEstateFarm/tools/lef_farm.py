@@ -91,14 +91,23 @@ def wall(b: Builder, mat, axis, fixed0, fixed1, a0, a1, y0, y1, openings=()):
             b.box(mat, s0, h0, fixed0, s1, h1, fixed1)
         else:
             b.box(mat, fixed0, h0, s0, fixed1, h1, s1)
-    cur = a0
-    for c, w, bot, top in sorted(openings):
-        o0, o1 = c - w / 2, c + w / 2
-        piece(cur, o0, y0, y1)
-        piece(o0, o1, y0, bot)
-        piece(o0, o1, top, y1)
-        cur = o1
-    piece(cur, a1, y0, y1)
+    # zeď se rozdělí podél osy podle hran všech otvorů; v každém pruhu zůstanou jen výšky mimo otvory,
+    # které ho zasahují (dřív dva otvory nad sebou – okno v přízemí a v patře, dveře a okno nad nimi –
+    # spodní otvor zase zazdily)
+    ops = [(c - w / 2, c + w / 2, bot, top) for c, w, bot, top in openings]
+    cuts = sorted({a0, a1} | {min(max(e, a0), a1) for o in ops for e in o[:2]})
+    for s0, s1 in zip(cuts[:-1], cuts[1:]):
+        if s1 - s0 < 1e-4:
+            continue
+        mid = (s0 + s1) / 2
+        holes = sorted((bot, top) for o0, o1, bot, top in ops if o0 < mid < o1)
+        y = y0
+        for bot, top in holes:
+            if bot > y:
+                piece(s0, s1, y, min(bot, y1))
+            y = max(y, top)
+        if y < y1:
+            piece(s0, s1, y, y1)
 
 
 def window(b: Builder, axis, plane, c, w, bot, top, thick):
