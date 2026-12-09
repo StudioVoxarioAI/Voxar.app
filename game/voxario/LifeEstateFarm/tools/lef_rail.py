@@ -134,6 +134,11 @@ def station():
     window(b, "x", z0 + t / 2, 6.0, 1.4, fy + 0.9, fy + 2.9, t)
     window(b, "z", x0 + t / 2, 0.0, 1.4, fy + 0.9, fy + 2.9, t)
     window(b, "z", x1 - t / 2, 0.0, 1.4, fy + 0.9, fy + 2.9, t)
+    # dveře (zárubně, křídla otevřená dovnitř): hlavní vchod z obou stran, boční dveře
+    F.door(b, "x", z1 - t, z1, 1, 0.0, 1.8, fy, fy + 2.8, double=True)
+    F.door(b, "x", z0, z0 + t, -1, 0.0, 1.8, fy, fy + 2.8, double=True)
+    F.door(b, "x", z1 - t, z1, 1, 6.0, 1.4, fy, fy + 2.5)
+    F.door(b, "x", z0, z0 + t, -1, -6.0, 1.4, fy, fy + 2.5)
     for x in (-7.0, -3.5, 0.0, 3.5, 7.0):
         window(b, "x", z1 - t / 2, x, 1.2, fy + H1 + 0.9, fy + H1 + 2.4, t)
         window(b, "x", z0 + t / 2, x, 1.2, fy + H1 + 0.9, fy + H1 + 2.4, t)
@@ -153,7 +158,7 @@ def station():
     b.box(COUNTER, 2.0, fy, -1.2, 2.3, fy + 1.1, 3.6)
     b.box(GLASS, 2.1, fy + 1.1, -1.2, 2.2, fy + 2.4, 3.6)
     b.box(WALL_IN, 2.0, fy, -4.15, 2.3, fy + H1, -1.2)
-    b.box(dict(name="timetable", color=(0.95, 0.95, 0.92), roughness=0.6), -2.0, fy + 1.3, 4.14, -0.6, fy + 2.3, 4.16)
+    b.box(dict(name="timetable", color=(0.95, 0.95, 0.92), roughness=0.6), -3.6, fy + 1.3, 4.13, -2.2, fy + 2.3, 4.15)
     ceiling_lamp(b, -5.0, 0.0, fy + H1)
     ceiling_lamp(b, 5.0, 0.0, fy + H1)
     # nástupiště (80 m, výška 0,55 m) a zastřešení 30 m

@@ -91,7 +91,7 @@ M.SPOTS = {
       need = { tasky = 3, late = 2 }, hours = 3, roof = true, labor = 180 },
     { id = "win_a", name = "Rozbité okno (průčelí)", model = "house_dmg_win_a", at = { -4.6, 5.8 },
       need = { okno = 1 }, hours = 1.5, labor = 70 },
-    { id = "win_b", name = "Rozbité okno (dvůr)", model = "house_dmg_win_b", at = { 4.6, -5.8 },
+    { id = "win_b", name = "Rozbité okno (dvůr)", model = "house_dmg_win_b", at = { 4.45, -5.8 },
       need = { okno = 1 }, hours = 1.5, labor = 70 },
     { id = "plaster_a", name = "Opadaná omítka (průčelí)", model = "house_dmg_plaster_a", at = { 2.4, 5.9 },
       need = { malta = 4, barva = 1 }, hours = 3, labor = 140 },

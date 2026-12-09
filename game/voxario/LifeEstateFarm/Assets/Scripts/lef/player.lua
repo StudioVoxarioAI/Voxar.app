@@ -45,8 +45,8 @@ function M.Destroy()
     M.view, M.body = nil, nil
 end
 
-function M.Teleport(x, z, yaw)
-    local y = world.Ground(x, z)
+function M.Teleport(x, z, yaw, fromY)          -- fromY: paprsek z této výšky (pod střechou/přístřeškem)
+    local y = world.Ground(x, z, fromY)
     entity.set_position(M.body, x, y + 1.0, z)
     entity.set_velocity(M.body, 0, 0, 0)
     M.vx, M.vz = 0, 0
@@ -92,6 +92,7 @@ function M.Update(dt, opts)
         if input.key("A") or input.key("Left") then ix = ix - 1 end
     end
     local mx, mz = fx * iz + rx * ix, fz * iz + rz * ix
+    if M.autoMove then mx, mz = M.autoMove[1], M.autoMove[2] end   -- samotest: chůze daným směrem (svět x, z)
     local ml = sqrt(mx * mx + mz * mz)
     if ml > 1 then mx, mz, ml = mx / ml, mz / ml, 1 end
     local spd = M.runSpeed

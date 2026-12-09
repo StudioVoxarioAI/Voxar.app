@@ -474,7 +474,8 @@
    "z": 78.0,
    "yaw": 180.0,
    "r": 13.0,
-   "name": "Čerpací stanice"
+   "name": "Čerpací stanice",
+   "road_pad": true
   },
   {
    "id": "zastavka_lipova",

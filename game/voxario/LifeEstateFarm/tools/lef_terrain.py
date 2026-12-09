@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import math
 import pathlib
+import sys
 
 import numpy as np
 from PIL import Image
@@ -114,7 +115,7 @@ def town_buildings():
         {"id": "kostel", "model": "Models/town/church.glb", "x": 880.0, "z": 158.0, "yaw": 180.0, "r": 18.0,
          "name": "Kostel sv. Jakuba"},
         {"id": "pumpa", "model": "Models/town/fuel_station.glb", "x": 520.0, "z": 78.0, "yaw": 180.0, "r": 13.0,
-         "name": "Čerpací stanice"},
+         "name": "Čerpací stanice", "road_pad": True},
         {"id": "zastavka_lipova", "model": "Models/town/bus_stop.glb", "x": 86.0, "z": 71.0, "yaw": 0.0, "r": 2.5, "minor": True,
          "name": "Zastávka Lipová"},
         {"id": "zastavka_mesto", "model": "Models/town/bus_stop.glb", "x": 880.0, "z": 56.0, "yaw": 180.0, "r": 2.5, "minor": True,
@@ -190,6 +191,75 @@ def smooth(a, b, x):
     return t * t * (3 - 2 * t)
 
 
+def seg_proj(px, pz, pts):
+    """Vzdálenost od lomené čáry a staničení (m od začátku) nejbližšího bodu."""
+    d = np.full(px.shape, 1e9, np.float32)
+    st = np.zeros(px.shape, np.float32)
+    s0 = 0.0
+    for (ax, az), (bx, bz) in zip(pts[:-1], pts[1:]):
+        vx, vz = bx - ax, bz - az
+        L2 = vx * vx + vz * vz
+        ln = math.sqrt(L2)
+        t = np.clip(((px - ax) * vx + (pz - az) * vz) / max(L2, 1e-6), 0.0, 1.0)
+        dx, dz = px - (ax + t * vx), pz - (az + t * vz)
+        dd = np.sqrt(dx * dx + dz * dz)
+        m = dd < d
+        d = np.where(m, dd, d)
+        st = np.where(m, s0 + t * ln, st)
+        s0 += ln
+    return d, st
+
+
+def road_profile(h, px, pz, c, driver, w, dtown, tc):
+    """Silnice v plynulém podélném sklonu (žádné hrby u staveb, pumpa na rovině u silnice).
+    Podélný profil = terén pod osou silnice vyhlazený na ~200 m; ve městě přesně na úrovni náměstí;
+    u čerpací stanice vodorovně. Okolí se k silnici přimkne (násep / zářez), stavby pak na rovince."""
+    L = LAYOUT
+    road = L["road"]
+    lens = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(road[:-1], road[1:])]
+    total = sum(lens)
+    ss = np.arange(0.0, total + 2.0, 2.0)
+    xs, zs = np.interp(ss, np.cumsum([0.0] + lens), [p[0] for p in road]), np.interp(ss, np.cumsum([0.0] + lens), [p[1] for p in road])
+
+    def grid(a, x, z):
+        i = np.clip(np.round((z / SIZE + 0.5) * (RES - 1)).astype(int), 0, RES - 1)
+        j = np.clip(np.round((x / SIZE + 0.5) * (RES - 1)).astype(int), 0, RES - 1)
+        return a[i, j]
+    prof = grid(h, xs, zs).astype(np.float64)
+    ok = grid(driver, xs, zs) > w + 30.0            # přes řeku (brod) profil neměří
+    prof = np.interp(ss, ss[ok], prof[ok])
+    ker = np.ones(101) / 101.0                     # ~200 m
+    prof = np.convolve(np.pad(prof, 50, mode="edge"), ker, mode="valid")
+    # ve městě přesně na úrovni náměstí; město leží výš, silnice k němu stoupá plynule (~250 m)
+    kt = smooth(0.0, 250.0, grid(dtown, xs, zs))
+    prof = prof * kt + tc * (1 - kt)
+    # stavby u silnice (pumpa): rovný úsek 2 x 40 m kolem nejbližšího bodu, přechod 80 m
+    for b in L["buildings"]:
+        if not b.get("road_pad"):
+            continue
+        i = int(np.argmin((xs - b["x"]) ** 2 + (zs - b["z"]) ** 2))
+        flat = prof[i]
+        k = smooth(40.0, 120.0, np.abs(ss - ss[i]))
+        prof = prof * k + flat * (1 - k)
+        b["pad_y"] = float(flat)
+    droad, sroad = seg_proj(px, pz, road)
+    roadh = np.interp(sroad, ss, prof).astype(np.float32)
+    k = smooth(4.5, 32.0, droad)
+    k = np.maximum(k, 1 - smooth(w + 1.0, w + 12.0, driver))     # koryto řeky zůstane
+    h = h * k + roadh * (1 - k)
+    # stavby: rovinka přes celý půdorys (i rohy), u silnice ve výšce silnice
+    for b in L["buildings"]:
+        db = np.sqrt((px - b["x"]) ** 2 + (pz - b["z"]) ** 2)
+        core = b["r"] * 1.35 + 2.0
+        k = smooth(core, core + 20.0, db)
+        if "pad_y" in b:
+            y = b.pop("pad_y")
+        else:
+            y = h[np.abs(c - b["z"]).argmin(), np.abs(c - b["x"]).argmin()]
+        h = h * k + y * (1 - k)
+    return h
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     c = (np.arange(RES, dtype=np.float32) / (RES - 1) - 0.5) * SIZE
@@ -244,6 +314,8 @@ def main():
         k = smooth(b["r"] + 2.0, b["r"] + 22.0, db)
         center = h[np.abs(c - b["z"]).argmin(), np.abs(c - b["x"]).argmin()]
         h = h * k + center * (1 - k)   # stavba na rovince (výška středu)
+    h_old = h.copy()     # výška pro výběr druhů stromů (beze změny oproti dřívějším verzím – stejné rozmístění)
+    h = road_profile(h, px, pz, c, driver, w, dtown, tc)
     hmap = np.clip((h - LOW) / RANGE, 0, 1)
     Image.fromarray((hmap * 65535 + 0.5).astype(np.uint16)).save(OUT / "farm_height.png")
 
@@ -317,13 +389,18 @@ def main():
             continue
         if not free(x, z) or sample(droad, x, z) < 12 or sample(driver, x, z) < w + 6 or sample(dtrack, x, z) < 5:
             continue
-        kind = ("pine_%d" if sample(h, x, z) > 8 and rng.random() < 0.6 else "tree_%d") % rng.integers(0, 3)
+        kind = ("pine_%d" if sample(h_old, x, z) > 8 and rng.random() < 0.6 else "tree_%d") % rng.integers(0, 3)
         trees.append([kind, round(x, 1), round(z, 1), round(float(rng.random() * 360), 0), round(float(0.9 + rng.random() * 0.8), 2)])
     # alej podél příjezdové cesty a lípy u statku
     for zz in range(30, 76, 12):
         for sx in (-5.5, 5.5):
             trees.append(["tree_%d" % (zz % 3), sx, float(zz), float((zz * 37) % 360), 1.25])
     trees += [["tree_1", -18.0, 16.0, 40.0, 1.6], ["tree_2", 37.0, 21.0, 200.0, 1.4], ["tree_0", 37.0, 8.0, 120.0, 1.5]]
+    # rozmístění stromů už vydaného světa se nemění (hráči ho znají; dřívější verze generátoru ho rozmístily
+    # jinak) – nové rozmístění jen s přepínačem --new-trees
+    prev = OUT / "layout.json"
+    if prev.exists() and "--new-trees" not in sys.argv:
+        trees = json.loads(prev.read_text(encoding="utf-8")).get("trees", trees)
     L["trees"] = trees
     # mapa povrchů pro hru (trakce, bláto): převládající vrstva po 4 m ve středu mapy 2 x 2 km,
     # řádek = z, znak: g louka, b hlína/bláto, s štěrk, p pole

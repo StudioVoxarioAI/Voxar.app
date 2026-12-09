@@ -96,6 +96,10 @@ barrow)
     run barrow 600 1600x900 || fail "Hra skončila s chybou" "$L"
     noscript "$L"; done_ok "$L" "Samotest kolečka nedoběhl"
     keys "$L" Kolečko "kolečko stojí" "kolečko v rukou" ;;
+houses)
+    run houses 2400 1600x900 || fail "Hra skončila s chybou" "$L"
+    noscript "$L"; done_ok "$L" "Samotest domů nedoběhl"
+    keys "$L" Domy "domy dovnitř" ;;
 people)
     run people 900 1600x900 || fail "Hra skončila s chybou" "$L"
     noscript "$L"; done_ok "$L" "Samotest postav nedoběhl"

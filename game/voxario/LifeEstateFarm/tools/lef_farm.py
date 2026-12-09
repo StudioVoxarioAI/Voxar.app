@@ -91,14 +91,23 @@ def wall(b: Builder, mat, axis, fixed0, fixed1, a0, a1, y0, y1, openings=()):
             b.box(mat, s0, h0, fixed0, s1, h1, fixed1)
         else:
             b.box(mat, fixed0, h0, s0, fixed1, h1, s1)
-    cur = a0
-    for c, w, bot, top in sorted(openings):
-        o0, o1 = c - w / 2, c + w / 2
-        piece(cur, o0, y0, y1)
-        piece(o0, o1, y0, bot)
-        piece(o0, o1, top, y1)
-        cur = o1
-    piece(cur, a1, y0, y1)
+    # zeď se rozdělí podél osy podle hran všech otvorů; v každém pruhu zůstanou jen výšky mimo otvory,
+    # které ho zasahují (dřív dva otvory nad sebou – okno v přízemí a v patře, dveře a okno nad nimi –
+    # spodní otvor zase zazdily)
+    ops = [(c - w / 2, c + w / 2, bot, top) for c, w, bot, top in openings]
+    cuts = sorted({a0, a1} | {min(max(e, a0), a1) for o in ops for e in o[:2]})
+    for s0, s1 in zip(cuts[:-1], cuts[1:]):
+        if s1 - s0 < 1e-4:
+            continue
+        mid = (s0 + s1) / 2
+        holes = sorted((bot, top) for o0, o1, bot, top in ops if o0 < mid < o1)
+        y = y0
+        for bot, top in holes:
+            if bot > y:
+                piece(s0, s1, y, min(bot, y1))
+            y = max(y, top)
+        if y < y1:
+            piece(s0, s1, y, y1)
 
 
 def window(b: Builder, axis, plane, c, w, bot, top, thick):
@@ -120,6 +129,53 @@ def window(b: Builder, axis, plane, c, w, bot, top, thick):
         b.box(FRAME, plane - 0.05, bot, c - 0.03, plane + 0.05, top, c + 0.03)
         b.box(GLASS, plane - 0.01, bot + f, c - w / 2 + f, plane + 0.01, top - f, c + w / 2 - f)
         b.box(FRAME, plane - thick / 2 - 0.08, bot - 0.05, c - w / 2 - 0.05, plane + thick / 2 + 0.08, bot, c + w / 2 + 0.05)
+
+
+DOOR_LEAF = dict(TIMBER, name="dvere kridlo", color=(0.72, 0.55, 0.4))
+DOOR_FRAME = dict(TIMBER, name="dvere zarubne", color=(0.5, 0.36, 0.25))
+
+
+def door(b: Builder, axis, s0, s1, out, c, w, bot, top, kind="wood", double=False, angle=90):
+    """Dveře v otvoru zdi: zárubeň přes celou tloušťku zdi (lehce přesahuje líce – žádné souběžné plochy
+    s ostěním, které by problikávaly) a křídlo otevřené DOVNITŘ kolmo ke zdi, takže průchod zůstane volný.
+    axis 'x' = zeď podél X (tloušťka s0..s1 v Z), 'z' = zeď podél Z (tloušťka v X).
+    out = +1, když je venek na straně s1, -1 na straně s0. kind 'wood' nebo 'glass'; double = dvoukřídlé."""
+    fw, th, eps = 0.07, 0.045, 0.015
+
+    def bx(mat, a0, a1, y0, y1, q0, q1):
+        a0, a1 = min(a0, a1), max(a0, a1)
+        q0, q1 = min(q0, q1), max(q0, q1)
+        if axis == "x":
+            b.box(mat, a0, y0, q0, a1, y1, q1)
+        else:
+            b.box(mat, q0, y0, a0, q1, y1, a1)
+    fr = DARK_METAL if kind == "glass" else DOOR_FRAME
+    bx(fr, c - w / 2, c - w / 2 + fw, bot, top, s0 - eps, s1 + eps)
+    bx(fr, c + w / 2 - fw, c + w / 2, bot, top, s0 - eps, s1 + eps)
+    bx(fr, c - w / 2, c + w / 2, top - fw, top, s0 - eps, s1 + eps)
+    inner = s0 if out > 0 else s1
+    sg = -out                       # směr do místnosti
+    clear = w - 2 * fw
+    leaves = [(c - w / 2 + fw, 1, clear / 2 if double else clear)]
+    if double:
+        leaves.append((c + w / 2 - fw, -1, clear / 2))
+    for hinge, side, lw in leaves:
+        a0 = hinge + side * 0.004
+        a1 = a0 + side * th
+        q0 = inner + sg * 0.01
+        q1 = q0 + sg * lw
+        y0, y1 = bot + 0.012, top - fw - 0.008
+        if kind == "glass":
+            bx(DARK_METAL, a0, a1, y0, y1, q0, q0 + sg * 0.06)
+            bx(DARK_METAL, a0, a1, y0, y1, q1 - sg * 0.06, q1)
+            bx(DARK_METAL, a0, a1, y0, y0 + 0.12, q0, q1)
+            bx(DARK_METAL, a0, a1, y1 - 0.06, y1, q0, q1)
+            bx(GLASS, a0 + side * 0.012, a1 - side * 0.012, y0 + 0.12, y1 - 0.06, q0 + sg * 0.06, q1 - sg * 0.06)
+        else:
+            bx(DOOR_LEAF, a0, a1, y0, y1, q0, q1)
+        # klika na volném konci křídla (z obou stran)
+        hq = q1 - sg * 0.09
+        bx(STEEL, a0 - side * 0.05, a1 + side * 0.05, bot + 1.0, bot + 1.03, hq - 0.07, hq + 0.07)
 
 
 def prism_x(poly_yz, x0, x1):
@@ -309,8 +365,9 @@ def farmhouse():
     # komín
     # komín vychází z kamen (nezačíná v rovině stropu – jinak na stropě problikává)
     b.box(BRICK, -4.85, fy + 1.45, -2.25, -4.35, ridge + 1.0, -1.75)
-    # dveře (pootevřené křídlo u vchodu)
-    b.box(TIMBER, -door_w / 2, fy, z1 - 0.06, -door_w / 2 + 0.05, fy + door_h, z1 + 0.9)
+    # dveře: zárubně a křídla otevřená dovnitř (vchod a zadní dveře na dvůr)
+    door(b, "x", z1 - t, z1, 1, 0.0, door_w, fy, fy + door_h)
+    door(b, "x", z0, z0 + t, -1, 0.0, 1.0, fy, fy + door_h)
 
     # --- přízemí: obývák (západ)
     stove(b, -4.6, -2.0, fy)
@@ -446,6 +503,7 @@ def shop():
         wall(b, mat, "z", x1 - bb, x1 - a, z0 + bb, z1 - bb, fy, H)
     for c, w, bot, tp in front[1:3]:
         window(b, "x", z1 - t / 2, c, w, bot, tp, t)
+    door(b, "x", z1 - t, z1, 1, -2.0, 1.4, fy, fy + 2.3, kind="glass")
     # příčka prodejna | sklad výkupny (sklad vpravo, vrata 3,2 m)
     wall(b, WALL_IN, "z", 2.9, 3.1, z0 + t, z1 - t, fy, H, [(-2.0, 1.2, fy, fy + 2.1)])
     b.box(CONCRETE, x0 - 0.3, H, z0 - 0.3, x1 + 0.3, H + 0.3, z1 + 0.3)   # plochá střecha
@@ -489,7 +547,7 @@ def bank():
     win = lambda c, y0=fy + 0.9, y1=fy + 2.7: (c, 1.4, y0, y1)  # noqa: E731
     up = lambda c: (c, 1.4, slab + 0.9, slab + 2.3)  # noqa: E731
     front = [(0.0, 1.8, fy, fy + 2.5), win(-3.8), win(3.8), up(-3.8), up(0.0), up(3.8)]
-    back = [win(-3.0), win(3.0), up(-3.0), up(3.0)]
+    back = [win(3.0), up(-3.0), up(3.0)]      # vlevo dole je u zadní zdi trezor – okno tam není
     side = [win(-2.0), win(2.0), up(-2.0), up(2.0)]
     for mat, a, bb in ((PLASTER, 0.0, 0.22), (WALL_IN, 0.22, t)):
         wall(b, mat, "x", z1 - bb, z1 - a, x0 + a, x1 - a, fy - 0.05, top, front)
@@ -504,7 +562,7 @@ def bank():
         window(b, "z", x0 + t / 2, c, w, bot, tp, t)
         window(b, "z", x1 - t / 2, c, w, bot, tp, t)
     # skleněné dveře, strop, patro (kanceláře – zavřené), římsa a valbová střecha jako sedlová
-    b.box(GLASS, -0.9, fy, z1 - t / 2 - 0.02, 0.9, fy + 2.5, z1 - t / 2 + 0.02)
+    door(b, "x", z1 - t, z1, 1, 0.0, 1.8, fy, fy + 2.5, kind="glass", double=True)
     b.box(FLOOR, x0 + t, ceil, z0 + t, x1 - t, slab, z1 - t)
     b.box(CONCRETE, x0 - 0.15, slab - 0.15, z0 - 0.15, x1 + 0.15, slab + 0.05, z1 + 0.15)
     pitch = 32.0
@@ -565,7 +623,7 @@ def dealer():
         window(b, "x", z0 + t / 2, c, 3.0, 2.5, 4.0, t)
     for xs in (x0, x1):
         window(b, "z", xs + (t / 2 if xs < 0 else -t / 2), 0.0, 4.0, 2.5, 4.0, t)
-    b.box(GLASS, -2.1, fy, z1 - t / 2 - 0.02, -0.9, fy + 2.3, z1 - t / 2 + 0.02)
+    door(b, "x", z1 - t, z1, 1, -1.5, 1.2, fy, fy + 2.3, kind="glass")
     # nízká sedlová střecha z plechu
     pitch = 12.0
     rise = (D / 2) * math.tan(math.radians(pitch))
@@ -637,7 +695,7 @@ def house(name, plaster, roof, W=11.0, D=8.0, porch=True):
     b.add(prism_x(gable, x1 - 0.3, x1), plaster)
     ridge = gable_roof(b, roof, x0, x1, z0, z1, ceil + 0.2, pitch, overhang=0.5)
     b.box(BRICK, 2.6, ceil, -1.6, 3.2, ridge + 0.8, -1.0)
-    b.box(TIMBER, -0.5, fy, z1 - 0.06, -0.45, fy + 2.15, z1 + 0.85)   # pootevřené dveře
+    door(b, "x", z1 - t, z1, 1, 0.0, 1.0, fy, fy + 2.15)   # vchodové dveře otevřené dovnitř
     if porch:   # lavička před domem
         b.box(TIMBER, 2.0, 0.0, z1 + 0.6, 3.8, 0.45, z1 + 1.0)
     # obývák s kuchyní
@@ -676,7 +734,7 @@ def pub():
     PUB_PLASTER = dict(PLASTER, name="omitka hospoda", color=(1.0, 0.93, 0.78))
     for mat, a, bb in ((PUB_PLASTER, 0.0, 0.25), (WALL_IN, 0.25, t)):
         wall(b, mat, "x", z1 - bb, z1 - a, x0 + a, x1 - a, 0.25, ceil, front)
-        wall(b, mat, "x", z0 + a, z0 + bb, x0 + a, x1 - a, 0.25, ceil, [(5.0, 1.0, fy, fy + 2.15)])
+        wall(b, mat, "x", z0 + a, z0 + bb, x0 + a, x1 - a, 0.25, ceil, [(-3.9, 1.0, fy, fy + 2.15)])
         wall(b, mat, "z", x0 + a, x0 + bb, z0 + bb, z1 - bb, 0.25, ceil, side)
         wall(b, mat, "z", x1 - bb, x1 - a, z0 + bb, z1 - bb, 0.25, ceil, side)
     for c, w, bot, tp in front[1:]:
@@ -684,6 +742,9 @@ def pub():
     for c, w, bot, tp in side:
         window(b, "z", x0 + t / 2, c, w, bot, tp, t)
         window(b, "z", x1 - t / 2, c, w, bot, tp, t)
+    # vchod (dvoukřídlé dveře) a zadní dveře na dvůr – mezi stoly, ne za výčepem
+    door(b, "x", z1 - t, z1, 1, 0.0, 1.4, fy, fy + 2.3, double=True)
+    door(b, "x", z0, z0 + t, -1, -3.9, 1.0, fy, fy + 2.15)
     b.box(FLOOR, x0, ceil, z0, x1, ceil + 0.25, z1)
     pitch = 38.0
     rise = (D / 2) * math.tan(math.radians(pitch))

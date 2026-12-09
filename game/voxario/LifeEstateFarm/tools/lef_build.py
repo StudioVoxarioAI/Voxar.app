@@ -102,10 +102,10 @@ def roof_damage(side, xc, seed):
     return b
 
 
-def window_damage(side, xc):
+def window_damage(side, xc, bot=FY + 0.9):
     b = Builder()
     zf = side * HD / 2
-    bot, top, w = FY + 0.9, FY + 2.3, 1.2
+    top, w = FY + 2.3, 1.2
     # tmavý otvor místo skla (zakryje původní sklo)
     b.box(HOLE, xc - w / 2 + 0.07, bot + 0.07, zf - side * 0.16 - 0.01, xc + w / 2 - 0.07, top - 0.07, zf - side * 0.16 + 0.01)
     # střepy v rámu
@@ -187,7 +187,7 @@ def house_damage():
     save(roof_damage(1, -2.6, 3), "house_dmg_roof_a")
     save(roof_damage(-1, 3.2, 7), "house_dmg_roof_b")
     save(window_damage(1, -4.6), "house_dmg_win_a")
-    save(window_damage(-1, 4.6), "house_dmg_win_b")
+    save(window_damage(-1, 4.45, FY + 1.05), "house_dmg_win_b")   # okno kuchyně nad linkou
     save(plaster_damage("front", 11), "house_dmg_plaster_a")
     save(plaster_damage("west", 13), "house_dmg_plaster_b")
     save(gutter(False), "house_dmg_gutter")
