@@ -90,7 +90,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [game, fields, farmyard, build, animals, town, straw, coop, soil, village, rail, orchard, dairy, play, upgrade, chronicle, people, barrow]
+        test: [game, fields, farmyard, build, animals, town, straw, coop, soil, village, rail, orchard, dairy, play, upgrade, chronicle, people, barrow, houses]
     steps:
       - uses: actions/checkout@v4
         with:

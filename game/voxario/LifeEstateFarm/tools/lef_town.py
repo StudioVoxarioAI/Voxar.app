@@ -23,7 +23,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lef_farm as F  # noqa: E402
 from lef_farm import (BRICK, CERAMIC, CONCRETE, COUNTER, DARK_METAL, FLOOR, FRAME, GLASS, LAMP, PLASTER,  # noqa: E402
-                      STEEL, TILE_FLOOR, TILES, TIMBER, WALL_IN, Builder, ceiling_lamp, gable_roof, prism_x, table,
+                      STEEL, TILE_FLOOR, TILES, TIMBER, WALL_IN, Builder, ceiling_lamp, door, gable_roof, prism_x, table,
                       chair, wall, window)
 from meshkit import box, cone, cylinder, merge, write_glb  # noqa: E402
 
@@ -68,10 +68,10 @@ def townhouse(name, plaster, roof, sign_color, interior="shop"):
     b.box(STONE, x0 - 0.05, -0.8, z0 - 0.05, x1 + 0.05, fy, z1 + 0.05)
     b.box(FLOOR if interior == "cafe" else TILE_FLOOR, x0 + t, fy - 0.02, z0 + t, x1 - t, fy, z1 - t)
     b.box(STONE, -3.6, -0.3, z1, -2.4, fy, z1 + 0.5)     # schod ke dveřím
-    door = (-3.0, 1.2, fy, fy + 2.4)
+    door_o = (-3.0, 1.2, fy, fy + 2.4)
     shopwin = (1.3, 4.6, fy + 0.5, fy + 3.0)
     upper = lambda y: [(c, 1.2, y + 0.9, y + 2.5) for c in (-2.8, 0.0, 2.8)]  # noqa: E731
-    front = [door, shopwin] + upper(floors[0] + 0.25) + upper(floors[1] + 0.25)
+    front = [door_o, shopwin] + upper(floors[0] + 0.25) + upper(floors[1] + 0.25)
     back = [(0.0, 1.2, fy + 1.0, fy + 2.4)] + upper(floors[0] + 0.25) + upper(floors[1] + 0.25)
     for mat, a, bb in ((plaster, 0.0, 0.25), (WALL_IN, 0.25, t)):
         wall(b, mat, "x", z1 - bb, z1 - a, x0 + a, x1 - a, fy, eave, front)
@@ -102,14 +102,18 @@ def townhouse(name, plaster, roof, sign_color, interior="shop"):
     b.add(prism_x(gable, x1 - 0.35, x1), plaster)
     ridge = gable_roof(b, roof, x0, x1, z0, z1, eave + 0.2, pitch, overhang=0.35)
     b.box(BRICK, 2.2, eave, -2.0, 2.8, ridge + 0.7, -1.4)
-    # vikýř do ulice
-    b.box(plaster, -0.9, eave + 0.2, z1 - 2.2, 0.9, eave + 2.0, z1 - 0.9)
-    b.box(GLASS, -0.55, eave + 0.6, z1 - 0.92, 0.55, eave + 1.7, z1 - 0.88)
-    b.box(roof, -1.1, eave + 2.0, z1 - 2.6, 1.1, eave + 2.2, z1 - 0.7)
+    # vikýř do ulice: čelo stojí na střeše (střecha 45° je v z1-0,6 ve výšce římsy + 0,8 m), okno celé nad krytinou,
+    # stříška zajíždí do střechy (dřív bylo okno vikýře napůl schované ve střeše)
+    zf = z1 - 0.6
+    ry = eave + 0.2 + (z1 - zf)               # výška střechy u čela vikýře
+    b.box(plaster, -0.9, ry - 0.3, zf - 2.2, 0.9, ry + 1.45, zf)
+    b.box(FRAME, -0.62, ry + 0.12, zf - 0.03, 0.62, ry + 1.25, zf + 0.03)
+    b.box(GLASS, -0.55, ry + 0.19, zf + 0.0, 0.55, ry + 1.18, zf + 0.04)
+    b.box(roof, -1.1, ry + 1.45, zf - 2.6, 1.1, ry + 1.62, zf + 0.25)
     # štít obchodu nad výlohou (název nese hra jako popisek)
     b.box(dict(name="sign " + name, color=sign_color, roughness=0.45), -1.2, fy + 3.12, z1, 3.9, fy + 3.62, z1 + 0.12)
-    # pootevřené dveře
-    b.box(TIMBER, -3.6, fy, z1 - 0.06, -3.55, fy + 2.4, z1 + 0.9)
+    # vchodové dveře (zárubeň, křídlo otevřené dovnitř)
+    door(b, "x", z1 - t, z1, 1, -3.0, 1.2, fy, fy + 2.4)
     # přízemí: prodejna vpředu, příčka se dveřmi do skladu
     wall(b, WALL_IN, "x", -1.6, -1.45, x0 + t, x1 - t, fy, H0, [(-2.6, 0.9, fy, fy + 2.1)])
     if interior == "cafe":
@@ -170,13 +174,14 @@ def church():
     T0, T1, tz0, tz1 = 10.0, 16.0, -3.0, 3.0
     TH = 28.0
     tt = 0.7
-    door = [(0.0, 1.8, fy, fy + 3.4)]
+    tdoor = [(0.0, 1.8, fy, fy + 3.4)]
     bells = [(0.0, 1.4, TH - 5.0, TH - 1.6)]
     for mat, a, bb in ((PLASTER, 0.0, 0.3), (WALL_IN, 0.3, tt)):
-        wall(b, mat, "z", T1 - bb, T1 - a, tz0 + a, tz1 - a, fy, TH, door + bells)
+        wall(b, mat, "z", T1 - bb, T1 - a, tz0 + a, tz1 - a, fy, TH, tdoor + bells)
         wall(b, mat, "z", T0 + a, T0 + bb, tz0 + a, tz1 - a, fy, TH, [(0.0, 2.0, fy, fy + 3.6)] + bells)
         wall(b, mat, "x", tz1 - bb, tz1 - a, T0, T1, fy, TH, bells)
         wall(b, mat, "x", tz0 + a, tz0 + bb, T0, T1, fy, TH, bells)
+    door(b, "z", T1 - tt, T1, 1, 0.0, 1.8, fy, fy + 3.4, double=True)
     # vstup do lodi z věže: otvor ve štítové zdi lodi
     for mat, a, bb in ((PLASTER, 0.0, 0.3), (WALL_IN, 0.3, t)):
         wall(b, mat, "z", L1 - bb, L1 - a, z0 + bb, z1 - bb, fy, H, [(0.0, 2.0, fy, fy + 3.6)])
@@ -314,6 +319,7 @@ def fuel_station():
         wall(b, mat, "z", x1 - bb, x1 - a, z0 + bb, z1 - bb, fy, H)
     window(b, "x", z1 - t / 2, 1.6, 4.2, fy + 0.4, fy + 2.6, t)
     window(b, "z", x0 + t / 2, -7.0, 1.4, fy + 0.9, fy + 2.2, t)
+    door(b, "x", z1 - t, z1, 1, -2.5, 1.6, fy, fy + 2.3, kind="glass", double=True)
     b.box(DARK_METAL, x0 - 0.2, H, z0 - 0.2, x1 + 0.2, H + 0.35, z1 + 0.2)
     b.box(dict(name="station green", color=(0.1, 0.45, 0.25), roughness=0.4), x0 - 0.22, H - 0.1, z1, x1 + 0.22, H + 0.4, z1 + 0.1)
     b.box(TIMBER, -1.0, fy, -7.4, 3.6, fy + 1.0, -6.8)

@@ -1103,6 +1103,85 @@ local function Selftest()
         if player.view then entity.set_visible(player.view, false) end
     end
     end
+    -- domy: vchod zvenku, interiér a průchod dveřmi pro každý typ stavby (VOXARIO_SELFTEST_ONLY=houses)
+    if only == "houses" then
+        settings.set("lef.save.selftest", nil)
+        G.StartGame({ id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" })
+        G.noLook, G.freeCam, G.noHud = true, true, true
+        _G.world.environment({ time_of_day = 10.5 })
+        _G.world.weather({ rain = 0, clouds = 0.25, snow = 0, wetness = 0 })
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(3.0)
+        -- {stavba, x dveří, líc zdi se dveřmi (z, venek na +z), bod uvnitř (z)} v souřadnicích stavby
+        local DOORS = {
+            { "farmhouse", 0.0, 5.0, 2.0 }, { "dum_1", 0.0, 4.0, 1.5 }, { "dum_2", 0.0, 4.0, 1.5 }, { "dum_3", 0.0, 4.0, 1.5 },
+            { "pub", 0.0, 5.5, 2.5 }, { "shop", -2.0, 5.0, 3.0 }, { "bank", 0.0, 5.0, 2.5 }, { "dealer", -1.5, 7.0, 4.0 },
+            { "pumpa", -2.5, -3.5, -5.6 }, { "nadrazi", 0.0, 4.5, 1.8 }, { "kostel", 0.0, 16.0, 12.5 },
+        }
+        local seen = {}
+        for _, def in ipairs(world.Layout.buildings) do
+            local m = def.model:match("townhouse_(%a)")
+            if m and not seen[m] then seen[m] = true; DOORS[#DOORS + 1] = { def.id, -3.0, 6.0, 3.8 } end
+        end
+        local okAll, n = true, 0
+        for i, d in ipairs(DOORS) do
+            local b = world.buildings[d[1]]
+            if b then
+                n = n + 1
+                local ox, oz = world.ToWorld(d[1], d[2], d[3] + 3.0)
+                local ix, iz = world.ToWorld(d[1], d[2], d[4])
+                local fy = world.Ground(ix, iz, world.Height(ix, iz) + 1.4)   -- podlaha (paprsek pod stropem)
+                player.Teleport(ox, oz, (b.yaw + 180) % 360)
+                timer.wait_until(function() return _G.world.loading() == 0 end)
+                timer.sleep(0.6)
+                -- zvenku: vchod z 8 m, mírně z boku
+                local vx, vz = world.ToWorld(d[1], d[2] + 2.5, d[3] + 8.5)
+                lookFrom(vx, world.Ground(vx, vz) + 1.7, vz, ox, world.Ground(ox, oz) + 1.4, oz)
+                timer.sleep(0.8); shot(string.format("%02d-%s-vchod", 230 + i, d[1]))
+                -- průchod dveřmi: chůze k bodu uvnitř
+                local dx, dz = ix - ox, iz - oz
+                local l = math.sqrt(dx * dx + dz * dz)
+                player.autoMove = { dx / l, dz / l }
+                local t0 = game.time()
+                timer.wait_until(function()
+                    local px, _, pz = player.Pos()
+                    return (px - ix) ^ 2 + (pz - iz) ^ 2 < 0.36 or game.time() - t0 > 7
+                end)
+                player.autoMove = nil
+                timer.sleep(0.3)
+                local px, py, pz = player.Pos()
+                local dist = math.sqrt((px - ix) ^ 2 + (pz - iz) ^ 2)
+                local ok = dist < 0.8
+                okAll = okAll and ok
+                game.log(string.format("SELFTEST dům %s: vchod %s (%.2f m od cíle uvnitř, podlaha %.2f, terén u dveří %.2f)",
+                    d[1], tostring(ok), dist, fy, world.Height(ox, oz)))
+                -- uvnitř: pohled od dveří do místnosti
+                local kx, kz = world.ToWorld(d[1], d[2] + 0.4, d[4] + 0.6)
+                local tx, tz = world.ToWorld(d[1], d[2] - 1.0, d[4] - 4.0)
+                lookFrom(kx, fy + 1.65, kz, tx, fy + 1.1, tz)
+                timer.sleep(1.0); shot(string.format("%02d-%s-uvnitr", 230 + i, d[1]))
+                -- zevnitř ven: dveře a zárubeň (prolínání)
+                local jx, jz = world.ToWorld(d[1], d[2] - 0.8, d[4])
+                local qx, qz = world.ToWorld(d[1], d[2], d[3] + 1.0)
+                lookFrom(jx, fy + 1.6, jz, qx, fy + 1.1, qz)
+                timer.sleep(0.8); shot(string.format("%02d-%s-dvere-zevnitr", 230 + i, d[1]))
+            end
+        end
+        -- pumpa a silnice: pohled podél silnice (rovina)
+        local p = world.buildings.pumpa
+        if p then
+            local sx, sz = p.x - 60, p.z - 26
+            lookFrom(sx, world.Height(sx, sz) + 3.0, sz, p.x, p.y + 2.0, p.z)
+            timer.sleep(1.5); shot("229-pumpa-silnice")
+            game.log(string.format("SELFTEST pumpa: výška %.2f, silnice %.2f / %.2f / %.2f", p.y, world.Height(p.x - 40, 60.9),
+                world.Height(p.x, 57.1), world.Height(p.x + 40, 53.3)))
+        end
+        game.log(string.format("SELFTEST domy dovnitř: %s (%d staveb)", tostring(okAll), n))
+        settings.set("lef.save.selftest", nil)
+        game.log("SELFTEST hotovo")
+        game.quit()
+        return
+    end
     if only == "barrow" then
         settings.set("lef.save.selftest", nil)
         G.StartGame({ id = "selftest", name = "Jan Novák", gender = "m", outfit = "casual", height = 1.0, city = "praha" })
