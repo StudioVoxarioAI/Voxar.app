@@ -1202,6 +1202,56 @@ local function Selftest()
         return
     end
     -- postavy zblízka: muž a žena (pracovní i volné oblečení), klid, chůze po fázích, kosa v ruce a sekání (VOXARIO_SELFTEST_ONLY=people)
+    if only == "face" then   -- mimika: obličeje zblízka (klid, mluva, výrazy)
+        settings.set("lef.save.selftest", nil)
+        G.StartGame({ id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" })
+        G.noLook, G.freeCam, G.noHud = true, true, true
+        _G.world.environment({ time_of_day = 10.5 })
+        _G.world.weather({ rain = 0, clouds = 0.2, snow_cover = 0, wetness = 0 })
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(1.5)
+        local px, _, pz = player.Pos()
+        if player.view then entity.set_visible(player.view, false) end
+        local list = { { "m", "work" }, { "f", "work" }, { "m", "casual" }, { "f", "casual" } }
+        local ids = {}
+        local bx, bz = px + 6, pz + 6
+        for i, v in ipairs(list) do
+            local model, h = player.ModelFor({ gender = v[1], outfit = v[2], height = 1.0 })
+            local x = bx + (i - 1) * 3.0
+            ids[i] = _G.world.spawn(model, x, world.Ground(x, bz), bz, { fit = h, yaw = 180, name = "Tvar" .. i })
+            anim.play(ids[i], "Farm_Idle", 0, true)
+        end
+        timer.wait_until(function() return _G.world.loading() == 0 end)
+        timer.sleep(1.0)
+        game.camera_fov(28)
+        local function eyes(id)
+            local l, r = entity.bone_position(id, "eyeball_l"), entity.bone_position(id, "eyeball_r")
+            if not l or not r then local h = entity.bone_position(id, "head"); return h.x, h.y + 0.08, h.z end
+            return (l.x + r.x) / 2, (l.y + r.y) / 2, (l.z + r.z) / 2
+        end
+        local face = rawget(_G, "face")   -- API mimiky enginu (od 1.46), starší engine: nil
+        for i, id in ipairs(ids) do
+            for j, o in ipairs(ids) do entity.set_visible(o, j == i) end
+            local ex, ey, ez = eyes(id)
+            lookFrom(ex, ey - 0.02, ez - 0.75, ex, ey - 0.04, ez)
+            timer.sleep(0.6); shot(string.format("301-tvar-%d-klid", i))
+            lookFrom(ex + 0.5, ey, ez - 0.55, ex, ey - 0.04, ez)
+            timer.sleep(0.3); shot(string.format("302-tvar-%d-z-boku", i))
+            lookFrom(ex, ey - 0.02, ez - 0.75, ex, ey - 0.04, ez)
+            if face then
+                for _, e in ipairs({ "smile", "sad", "angry", "surprise" }) do
+                    face.expression(id, e, 1.0, 0)
+                    timer.sleep(0.5); shot(string.format("303-tvar-%d-%s", i, e))
+                end
+                face.expression(id, "neutral", 1.0, 0)
+                face.say(id, "Dobrý den, jak se máte? Já se mám výborně.")
+                for k = 1, 4 do timer.sleep(0.35); shot(string.format("304-tvar-%d-mluvi-%d", i, k)) end
+            end
+        end
+        game.log("SELFTEST mimika: " .. (face and "true" or "bez API"))
+        game.log("SELFTEST hotovo")
+        return
+    end
     if only == "people" then
         settings.set("lef.save.selftest", nil)
         local char = { id = "selftest", name = "Jan Novák", gender = "m", outfit = "work", height = 1.0, city = "praha" }
