@@ -274,6 +274,54 @@ function M.Update(dt, tod, weather, temp, px, pz)
         local dx, dz = M.talk.x - px, M.talk.z - pz
         if M.talk.hidden or dx * dx + dz * dz > 16 then M.talk = nil end
     end
+    M.UpdateFaces(px, pz)
+end
+
+-- ------------------------------------------------------------------ mimika (engine 1.46+: API face)
+--   Soused v rozhovoru mluví (pohyb úst podle hlásek), dívá se na hráče a podle vztahu se usmívá.
+--   Sousedé poblíž hráče se po něm ohlédnou očima. Starší engine bez API face: nic se neděje.
+local function faceApi() return rawget(_G, "face") end
+local function playerView()
+    local pl = package.loaded["lef.player"]
+    return pl and pl.view
+end
+
+function M.UpdateFaces(px, pz)
+    local face = faceApi()
+    if not face or not px then return end
+    local view = playerView()
+    for _, e in ipairs(M.list) do
+        if e.id and not e.hidden then
+            local dx, dz = e.x - px, e.z - pz
+            local near = dx * dx + dz * dz < 36 and e.state ~= "walk"
+            local talking = M.talk == e
+            local look = (talking or near) and view or nil
+            if look ~= e.faceLook then
+                face.look_at(e.id, look)
+                e.faceLook = look
+            end
+            local mood = "neutral"
+            if talking then
+                local r = M.rel[e.p.id] or 0
+                mood = r >= 25 and "smile" or "neutral"
+            end
+            if mood ~= e.faceMood then
+                face.expression(e.id, mood, mood == "smile" and 0.55 or 1.0, 0.6)
+                e.faceMood = mood
+            end
+            if talking then
+                local text = M.shownText
+                if text and text ~= e.saidText then
+                    face.stop(e.id)
+                    face.say(e.id, text)
+                    e.saidText = text
+                end
+            elseif e.saidText then
+                face.stop(e.id)
+                e.saidText = nil
+            end
+        end
+    end
 end
 
 function M.Nearest(px, pz, r)
@@ -435,7 +483,8 @@ function M.DrawTalk(w, temp)
         ui.same_line(); ui.label("   " .. rt, rc)
         ui.text_wrapped(e.p.about, DIM)
         ui.spacing()
-        ui.text_wrapped("„" .. (M.line or (M.greet .. " " .. weatherLine(w, M.tod or 12, temp))) .. "“", TEXT)
+        M.shownText = M.line or (M.greet .. " " .. weatherLine(w, M.tod or 12, temp))
+        ui.text_wrapped("„" .. M.shownText .. "“", TEXT)
         ui.spacing()
         local day = M.talkDay or 1
         local j = M.jobs[e.p.id]
