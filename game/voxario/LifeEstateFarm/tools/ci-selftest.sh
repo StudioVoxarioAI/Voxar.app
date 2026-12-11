@@ -104,6 +104,9 @@ people)
     run people 900 1600x900 || fail "Hra skončila s chybou" "$L"
     noscript "$L"; done_ok "$L" "Samotest postav nedoběhl"
     keys "$L" Postavy "postavy" ;;
+face)
+    run face 900 1600x900 || fail "Hra skončila s chybou" "$L"
+    noscript "$L"; done_ok "$L" "Samotest mimiky nedoběhl" ;;
 coop)
     # dvě instance hry na jednom stroji: hostitel a spoluhráč (každý s vlastním HOME)
     tmp="$(mktemp -d)"; mkdir -p "$tmp/h" "$tmp/c"
