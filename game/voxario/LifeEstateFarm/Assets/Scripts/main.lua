@@ -1234,6 +1234,7 @@ local function Selftest()
             for j, o in ipairs(ids) do entity.set_visible(o, j == i) end
             local ex, ey, ez = eyes(id)
             lookFrom(ex, ey - 0.02, ez - 0.75, ex, ey - 0.04, ez)
+            if face then face.look_at(id, ex, ey - 0.02, ez - 0.75) end   -- dívá se do kamery
             timer.sleep(0.6); shot(string.format("301-tvar-%d-klid", i))
             lookFrom(ex + 0.5, ey, ez - 0.55, ex, ey - 0.04, ez)
             timer.sleep(0.3); shot(string.format("302-tvar-%d-z-boku", i))
@@ -1250,6 +1251,7 @@ local function Selftest()
         end
         game.log("SELFTEST mimika: " .. (face and "true" or "bez API"))
         game.log("SELFTEST hotovo")
+        game.quit()
         return
     end
     if only == "people" then
