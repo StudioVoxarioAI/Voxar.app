@@ -1251,6 +1251,14 @@ local function Selftest()
                 face.expression(id, "neutral", 1.0, 0)
                 face.say(id, "Dobrý den, jak se máte? Já se mám výborně.")
                 for k = 1, 4 do timer.sleep(0.35); shot(string.format("304-tvar-%d-mluvi-%d", i, k)) end
+                face.stop(id)
+                -- detail: oči a otevřená ústa zblízka
+                lookFrom(ex, ey, ez - 0.32, ex, ey - 0.03, ez)
+                face.look_at(id, ex, ey, ez - 0.32)
+                timer.sleep(0.5); shot(string.format("305-tvar-%d-detail", i))
+                face.set(id, "jawOpen", 0.75)
+                timer.sleep(0.4); shot(string.format("306-tvar-%d-pusa", i))
+                face.set(id)
             end
         end
         game.log("SELFTEST mimika: " .. (face and "true" or "bez API"))
