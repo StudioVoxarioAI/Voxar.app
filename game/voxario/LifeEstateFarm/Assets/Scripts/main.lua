@@ -1236,6 +1236,10 @@ local function Selftest()
             lookFrom(ex, ey - 0.02, ez - 0.75, ex, ey - 0.04, ez)
             if face then face.look_at(id, ex, ey - 0.02, ez - 0.75) end   -- dívá se do kamery
             timer.sleep(0.6); shot(string.format("301-tvar-%d-klid", i))
+            if face then
+                local st = face.state(id)
+                game.log(string.format("SELFTEST pohled %d: yaw %.1f pitch %.1f hlava %s", i, st._yaw or 0, st._pitch or 0, tostring(st._head)))
+            end
             lookFrom(ex + 0.5, ey, ez - 0.55, ex, ey - 0.04, ez)
             timer.sleep(0.3); shot(string.format("302-tvar-%d-z-boku", i))
             lookFrom(ex, ey - 0.02, ez - 0.75, ex, ey - 0.04, ez)
